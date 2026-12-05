@@ -11,8 +11,16 @@ import {
 } from "./durableStorage.ts";
 import { errMessage, log } from "./log.ts";
 
-export const MAX_MEDIA_BYTES = 50 * 1024 * 1024; // 50 MB hard cap
+export const MAX_MEDIA_BYTES = 60 * 1024 * 1024; // 60 MB server cap (client caps at 50 MB / 60 s)
 export const INLINE_MEDIA_THRESHOLD_BYTES = 20 * 1024 * 1024; // <= 20 MB inlineData; > 20 MB Files API
+export const MEDIA_ANALYSIS_TIMEOUT_MS = 90_000; // 90 second hard timeout
+
+export class MediaTimeoutError extends Error {
+  constructor(message = "Video analysis timed out after 90 seconds — try a shorter clip.") {
+    super(message);
+    this.name = "MediaTimeoutError";
+  }
+}
 
 const ALLOWED_VIDEO_MIMES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
 const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -90,7 +98,7 @@ export function validateMediaUpload(input: {
     return {
       ok: false,
       status: 413,
-      error: "Media file exceeds the 50 MB maximum limit.",
+      error: "Media file exceeds the 60 MB maximum limit.",
     };
   }
 
@@ -179,7 +187,10 @@ function parseMediaModelJson(
 
 async function analyzeWithFilesApi(validated: ValidatedMediaInput, prompt: string): Promise<string> {
   const ai = getGenAI();
-  const ext = validated.mimeType.split("/")[1] === "quicktime" ? "mov" : validated.mimeType.split("/")[1] || "bin";
+  const ext =
+    validated.mimeType.split("/")[1] === "quicktime"
+      ? "mov"
+      : validated.mimeType.split("/")[1] || "bin";
   const tmpPath = path.join(
     os.tmpdir(),
     `md-media-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.${ext}`
@@ -196,7 +207,7 @@ async function analyzeWithFilesApi(validated: ValidatedMediaInput, prompt: strin
 
     let fileState = uploaded;
     let attempts = 0;
-    while (fileState.state === "PROCESSING" && attempts < 30 && uploadedName) {
+    while (fileState.state === "PROCESSING" && attempts < 40 && uploadedName) {
       await new Promise((r) => setTimeout(r, 1500));
       fileState = await ai.files.get({ name: uploadedName });
       attempts++;
@@ -236,38 +247,61 @@ async function analyzeWithFilesApi(validated: ValidatedMediaInput, prompt: strin
   }
 }
 
+async function runGeminiMediaAnalysis(
+  validated: ValidatedMediaInput,
+  prompt: string
+): Promise<string> {
+  if (shouldUseFilesApi(validated.buffer.length)) {
+    return analyzeWithFilesApi(validated, prompt);
+  }
+  const ai = getGenAI();
+  const res = await ai.models.generateContent({
+    model: CONFIG.textModel,
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            inlineData: {
+              mimeType: validated.mimeType,
+              data: validated.buffer.toString("base64"),
+            },
+          },
+          { text: prompt },
+        ],
+      },
+    ],
+  });
+  return res.text || "";
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new MediaTimeoutError());
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 export async function analyzeMediaBuffer(
-  validated: ValidatedMediaInput
+  validated: ValidatedMediaInput,
+  opts?: {
+    runModel?: (validated: ValidatedMediaInput, prompt: string) => Promise<string>;
+    timeoutMs?: number;
+  }
 ): Promise<MediaAnalysisOutput> {
   const fallbackMachine = (validated.machineHint || "UNKNOWN").toUpperCase();
   const prompt = validated.machineHint
     ? `${MEDIA_ANALYSIS_PROMPT}\n\nTechnician selected machine context: ${validated.machineHint}.`
     : MEDIA_ANALYSIS_PROMPT;
 
-  let rawText = "";
-  if (shouldUseFilesApi(validated.buffer.length)) {
-    rawText = await analyzeWithFilesApi(validated, prompt);
-  } else {
-    const ai = getGenAI();
-    const res = await ai.models.generateContent({
-      model: CONFIG.textModel,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              inlineData: {
-                mimeType: validated.mimeType,
-                data: validated.buffer.toString("base64"),
-              },
-            },
-            { text: prompt },
-          ],
-        },
-      ],
-    });
-    rawText = res.text || "";
-  }
+  const modelRunner = opts?.runModel || runGeminiMediaAnalysis;
+  const timeoutMs = opts?.timeoutMs ?? MEDIA_ANALYSIS_TIMEOUT_MS;
+  const rawText = await withTimeout(modelRunner(validated, prompt), timeoutMs);
 
   const parsed = parseMediaModelJson(rawText, fallbackMachine);
   // Enforce LOTO safety reminder in summary if model omitted it

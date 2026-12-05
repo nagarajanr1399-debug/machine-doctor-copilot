@@ -1,5 +1,5 @@
 import React from "react";
-import { Camera, Image as ImageIcon, ImagePlus, Radio, ScanLine, Video } from "lucide-react";
+import { Camera, Film, Image as ImageIcon, ImagePlus, Radio, ScanLine, Video } from "lucide-react";
 import type { UiStrings } from "../../i18n/strings";
 import { PrimaryButton } from "./Buttons";
 import { Sheet } from "./Sheet";
@@ -33,6 +33,7 @@ export interface VisionSheetProps {
   onSelectSim: () => void;
   onStartCamera: () => void;
   onTakePhoto: () => void;
+  onOpenVideoSheet?: () => void;
   onUploadFile: () => void;
   onSelectPreset: (key: AlarmPresetKey) => void;
   onToggleContinuousCamera: () => void;
@@ -60,6 +61,7 @@ export const VisionSheet: React.FC<VisionSheetProps> = ({
   onSelectSim,
   onStartCamera,
   onTakePhoto,
+  onOpenVideoSheet,
   onUploadFile,
   onSelectPreset,
   onToggleContinuousCamera,
@@ -76,7 +78,7 @@ export const VisionSheet: React.FC<VisionSheetProps> = ({
       subtitle={`${presets[selectedPreset].machine} · ${presets[selectedPreset].alarm}`}
     >
       <div className="space-y-4">
-        {/* 2x2 Mode Selector */}
+        {/* Mode Selector */}
         <div className="grid grid-cols-2 gap-2">
           <PrimaryButton
             variant="secondary"
@@ -111,6 +113,18 @@ export const VisionSheet: React.FC<VisionSheetProps> = ({
             <span lang={htmlLang}>{ui.uploadLabel}</span>
           </PrimaryButton>
         </div>
+
+        {onOpenVideoSheet && (
+          <button
+            type="button"
+            onClick={onOpenVideoSheet}
+            aria-label="Record or upload video"
+            className="calm-btn w-full min-h-[64px] rounded-2xl border-2 border-[#8B5CF6]/55 bg-[#8B5CF6]/15 text-[#A78BFA] font-mono text-sm font-extrabold flex items-center justify-center gap-3"
+          >
+            <Film className="w-6 h-6" />
+            <span>30s · MP4 / WEBM</span>
+          </button>
+        )}
 
         {/* HMI Presets */}
         {visionMode === "simulator" && (

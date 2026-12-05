@@ -44,6 +44,7 @@ export interface LiveMachineLotoState {
 interface Props {
   judgeState: JudgeChecklistState;
   liveLotoByMachine?: Record<string, LiveMachineLotoState>;
+  liveAlarmByMachine?: Record<string, string | null>;
   onToast: (toast: Omit<ToastItem, "id">) => void;
 }
 
@@ -395,6 +396,7 @@ function MiniLotoRing({ steps }: { steps: number }) {
 export const SupervisorDashboard: React.FC<Props> = ({
   judgeState,
   liveLotoByMachine,
+  liveAlarmByMachine,
   onToast,
 }) => {
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -562,41 +564,41 @@ export const SupervisorDashboard: React.FC<Props> = ({
     const base =
       snapshot?.machines && snapshot.machines.length > 0 ? snapshot.machines : DEFAULT_MACHINES;
     const events = snapshot?.events || [];
-    const wos = snapshot?.workOrders || [];
 
     return base.map((m) => {
-      const mWos = wos
-        .filter((w) => w.machine_id === m.machine_id)
-        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-      const openWo = mWos.find((w) => w.status === "open") || mWos[0] || null;
+      const idUpper = m.machine_id.toUpperCase();
       const mEvents = events.filter((e) => {
         const argMachine = typeof e.args?.machine_id === "string" ? e.args.machine_id : "";
-        return argMachine === m.machine_id || e.summary.includes(m.machine_id);
+        return argMachine.toUpperCase() === idUpper || e.summary.toUpperCase().includes(idUpper);
       });
       const latestEvt = mEvents[0] || null;
 
       // LIVE LOTO state per machine (same source as Copilot; 0/3 when not confirmed — never seed WOs)
-      const liveEntry = liveLotoByMachine?.[m.machine_id.toUpperCase()];
+      const liveEntry = liveLotoByMachine?.[idUpper];
       const lotoSteps = liveEntry ? (liveEntry.confirmed ? 3 : liveEntry.steps) : 0;
 
-      const alarmMatch =
-        openWo?.fault_summary.match(/alarm\s*#?\s*\d+/i)?.[0] ||
-        latestEvt?.summary.match(/alarm\s*#?\s*\d+/i)?.[0] ||
-        null;
+      // LIVE alarm per machine (from active Copilot/HMI/runtime events or live machine status — NEVER seed WOs WO-0040/0041/0042)
+      const hasLiveAlarmOverride =
+        liveAlarmByMachine !== undefined &&
+        Object.prototype.hasOwnProperty.call(liveAlarmByMachine, idUpper);
+      const eventAlarmRaw =
+        latestEvt?.summary.match(/alarm\s*#?\s*\d{3,5}/i)?.[0]?.toUpperCase() || null;
+      const defaultLiveAlarm =
+        m.status === "alarm"
+          ? idUpper === "IM-1"
+            ? "ALARM 3010 · Hydraulic pressure low"
+            : "ALARM 2001 · Spindle overload"
+          : null;
 
-      const currentAlarm = alarmMatch
-        ? alarmMatch.toUpperCase()
-        : openWo
-        ? openWo.fault_summary
-        : m.status === "alarm"
-        ? "Active fault check"
-        : null;
+      const currentAlarm = hasLiveAlarmOverride
+        ? liveAlarmByMachine[idUpper]
+        : eventAlarmRaw || defaultLiveAlarm;
 
-      const lastActivityTime = latestEvt?.timestamp || openWo?.created_at || null;
+      const lastActivityTime = latestEvt?.timestamp || null;
       const lastActivityText = latestEvt
         ? `${latestEvt.tool} · ${latestEvt.status}`
-        : openWo
-        ? `${openWo.wo_id} (${openWo.priority})`
+        : m.status === "alarm"
+        ? "Live telemetry · Alarm active"
         : "Bay standby";
 
       return {
@@ -605,10 +607,10 @@ export const SupervisorDashboard: React.FC<Props> = ({
         currentAlarm,
         lastActivityTime,
         lastActivityText,
-        isAlarm: m.status === "alarm" || Boolean(openWo && openWo.status === "open"),
+        isAlarm: Boolean(currentAlarm),
       };
     });
-  }, [snapshot, liveLotoByMachine]);
+  }, [snapshot, liveLotoByMachine, liveAlarmByMachine]);
 
   const safetyEvents = useMemo(() => {
     const events = snapshot?.events || [];
@@ -1452,11 +1454,11 @@ export const SupervisorDashboard: React.FC<Props> = ({
                 key={item.mediaId}
                 className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] overflow-hidden flex flex-col"
               >
-                {item.storageUrl && (
+                {item.storageUrl ? (
                   <div className="aspect-video bg-black flex items-center justify-center">
                     {item.kind === "video" ? (
                       <video
-                        src={item.storageUrl}
+                        src={`/api/media/${item.mediaId}/file`}
                         controls
                         preload="metadata"
                         playsInline
@@ -1464,11 +1466,16 @@ export const SupervisorDashboard: React.FC<Props> = ({
                       />
                     ) : (
                       <img
-                        src={item.storageUrl}
+                        src={`/api/media/${item.mediaId}/file`}
                         alt={`${item.machine} media`}
                         className="w-full h-full object-contain"
                       />
                     )}
+                  </div>
+                ) : (
+                  <div className="aspect-video bg-[var(--calm-chip-bg)] flex flex-col items-center justify-center gap-1.5 text-[var(--calm-text-muted)]">
+                    <Film className="w-8 h-8 text-[#22D3EE]" />
+                    <span className="font-mono text-[11px]">{item.fileName}</span>
                   </div>
                 )}
                 <div className="p-3.5 space-y-2 flex-1 flex flex-col">

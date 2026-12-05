@@ -11,6 +11,12 @@ import { int16BufferToBase64, Pcm24kPlayer } from "../lib/audioClient";
 import { FactoryNoiseBed } from "../lib/noiseGenerator";
 import { AdaptiveSpeechGate, buildMicChain, MIC_SAMPLE_RATE, MicChain } from "../lib/micChain";
 import {
+  inspectVideoBlob,
+  isVideoFile,
+  resolveVideoMimeType,
+  uploadVideoWithProgress,
+} from "../lib/videoUpload";
+import {
   CitationItem,
   ConnectionStatus,
   JudgeChecklistState,
@@ -62,6 +68,7 @@ interface Props {
     checklist: LotoChecklist,
     confirmed: boolean
   ) => void;
+  onLiveAlarmChange?: (machineId: string, alarmLabel: string | null) => void;
   onToast: (toast: Omit<ToastItem, "id">) => void;
 }
 
@@ -256,6 +263,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
   onJudgeEvent,
   onWorkOrderCreated,
   onLiveLotoChange,
+  onLiveAlarmChange,
   onToast,
 }) => {
   const effectiveLang: LanguageCode =
@@ -301,6 +309,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
   const [micMuted, setMicMuted] = useState(false);
   const micMutedRef = useRef(false);
   const [latestMedia, setLatestMedia] = useState<LatestMediaFinding | null>(null);
+  const [analyzingMedia, setAnalyzingMedia] = useState(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const micRecoveringRef = useRef(false);
   const preferTextOnlyRef = useRef(false);
@@ -1752,10 +1761,108 @@ export const TechnicianCopilot: React.FC<Props> = ({
     [dispatchPhotoDataUrl, onToast, stopCamera]
   );
 
+  const handleMediaAnalyzed = useCallback(
+    (result: MediaAnalyzeResponse, fileName: string) => {
+      const targetMachine =
+        result.machine && result.machine !== "UNKNOWN" ? result.machine : activeMachine;
+      setLatestMedia({
+        mediaId: result.mediaId,
+        machine: targetMachine,
+        summary: result.summary,
+        findings: result.findings || [],
+        kind: result.kind,
+        durationSec: result.durationSec,
+        thumbnailUrl: result.thumbnailUrl,
+        storageUrl: result.storageUrl,
+      });
+
+      const alarmFromMedia =
+        `${result.summary} ${(result.findings || []).join(" ")}`.match(
+          /alarm\s*#?\s*(\d{3,5})/i
+        )?.[1] || null;
+      if (alarmFromMedia) {
+        setActiveAlarmCode(alarmFromMedia);
+      }
+
+      appendTranscript("user", `${fileName} · ${targetMachine}`, undefined, {
+        icon: "camera",
+      });
+
+      const findingsSuffix =
+        result.findings && result.findings.length > 0
+          ? ` Findings: ${result.findings.join("; ")}.`
+          : "";
+      const docPayload = {
+        summary: `${result.summary}${findingsSuffix}`,
+        fileName,
+        machineId: targetMachine,
+      };
+
+      if (
+        !wsRef.current ||
+        wsRef.current.readyState !== WebSocket.OPEN ||
+        !liveConnectedRef.current
+      ) {
+        pendingDocQueueRef.current.push(docPayload);
+        if (!connected && !connecting) {
+          void startSession({ textOnly: true });
+        }
+      } else {
+        wsRef.current.send(JSON.stringify({ type: "document_context", ...docPayload }));
+      }
+
+      onToast({
+        tone: "success",
+        title: `${targetMachine} · ${result.kind}`,
+        detail: result.summary.slice(0, 90),
+      });
+    },
+    [activeMachine, appendTranscript, connected, connecting, onToast, startSession]
+  );
+
   const processUploadedFile = useCallback(
     async (file: File) => {
       if (file.type && file.type.startsWith("image/")) {
         await processAndSendPhotoFile(file);
+        return;
+      }
+
+      if (isVideoFile(file)) {
+        const inspected = await inspectVideoBlob(file);
+        if (!inspected.ok) {
+          onToast({
+            tone: "error",
+            title: inspected.code === "size" ? "≤ 50 MB" : "≤ 60s",
+            detail: inspected.message,
+          });
+          return;
+        }
+        setAnalyzingMedia(true);
+        try {
+          const data = await uploadVideoWithProgress({
+            blob: file,
+            fileName: file.name,
+            machineId: activeMachine,
+            mimeType: resolveVideoMimeType(file, file.name),
+            durationSec: inspected.durationSec,
+          });
+          handleMediaAnalyzed(
+            {
+              ...data,
+              durationSec: data.durationSec ?? inspected.durationSec,
+              thumbnailUrl: inspected.thumbnailUrl,
+            },
+            file.name
+          );
+        } catch (err) {
+          onToast({
+            tone: "error",
+            title: "Video error",
+            detail: err instanceof Error ? err.message : "Upload failed",
+          });
+        } finally {
+          setAnalyzingMedia(false);
+        }
         return;
       }
 
@@ -1772,7 +1879,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
         onToast({
           tone: "error",
           title: "Unsupported file",
-          detail: "Upload an image (JPEG/PNG/WebP) or document (PDF, TXT, MD).",
+          detail: "Upload an image, video (MP4/WebM/MOV), or document (PDF, TXT, MD).",
         });
         return;
       }
@@ -1886,7 +1993,16 @@ export const TechnicianCopilot: React.FC<Props> = ({
         setAnalyzingDoc(false);
       }
     },
-    [appendTranscript, connected, connecting, onToast, processAndSendPhotoFile, startSession]
+    [
+      activeMachine,
+      appendTranscript,
+      connected,
+      connecting,
+      handleMediaAnalyzed,
+      onToast,
+      processAndSendPhotoFile,
+      startSession,
+    ]
   );
 
   // Desktop Ctrl+V image paste into Vision
@@ -2092,6 +2208,22 @@ export const TechnicianCopilot: React.FC<Props> = ({
     activeAlarmCode ||
     (useSimPreset ? activePreset.alarm.replace(/^ALARM\s+/i, "") : null);
 
+  useEffect(() => {
+    if (!onLiveAlarmChange) return;
+    if (!resolvedAlarm) {
+      onLiveAlarmChange(activeMachine, null);
+      return;
+    }
+    const cleanCode = String(resolvedAlarm).replace(/^ALARM\s*/i, "").trim();
+    const label =
+      cleanCode === "2001"
+        ? "ALARM 2001 · Spindle overload"
+        : cleanCode === "3010"
+        ? "ALARM 3010 · Hydraulic pressure low"
+        : `ALARM ${cleanCode}`;
+    onLiveAlarmChange(activeMachine, label);
+  }, [activeMachine, onLiveAlarmChange, resolvedAlarm]);
+
   const vitalsSourceLabel = ov
     ? ov.sourceLabel
     : useSimPreset
@@ -2210,53 +2342,6 @@ export const TechnicianCopilot: React.FC<Props> = ({
       ? "SERIOUS"
       : "STABLE";
 
-  const handleMediaAnalyzed = useCallback(
-    (result: MediaAnalyzeResponse, fileName: string) => {
-      const targetMachine =
-        result.machine && result.machine !== "UNKNOWN" ? result.machine : activeMachine;
-      setLatestMedia({
-        mediaId: result.mediaId,
-        machine: targetMachine,
-        summary: result.summary,
-        findings: result.findings || [],
-        kind: result.kind,
-      });
-      appendTranscript("user", `${fileName} · ${targetMachine}`, undefined, {
-        icon: "camera",
-      });
-
-      const findingsSuffix =
-        result.findings && result.findings.length > 0
-          ? ` Findings: ${result.findings.join("; ")}.`
-          : "";
-      const docPayload = {
-        summary: `${result.summary}${findingsSuffix}`,
-        fileName,
-        machineId: targetMachine,
-      };
-
-      if (
-        !wsRef.current ||
-        wsRef.current.readyState !== WebSocket.OPEN ||
-        !liveConnectedRef.current
-      ) {
-        pendingDocQueueRef.current.push(docPayload);
-        if (!connected && !connecting) {
-          void startSession({ textOnly: true });
-        }
-      } else {
-        wsRef.current.send(JSON.stringify({ type: "document_context", ...docPayload }));
-      }
-
-      onToast({
-        tone: "success",
-        title: `${targetMachine} · ${result.kind}`,
-        detail: result.summary.slice(0, 90),
-      });
-    },
-    [activeMachine, appendTranscript, connected, connecting, onToast, startSession]
-  );
-
   const isCallFocus = connected || connecting;
   const lastUserEntry = [...transcript].reverse().find((t) => t.role === "user");
   const lastAgentEntry = [...transcript].reverse().find((t) => t.role === "agent");
@@ -2299,7 +2384,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
     ? "error"
     : readbackCard?.mode === "created" || readbackCard?.mode === "debrief_saved"
     ? "wo_created"
-    : isThinkingActive || analyzingDoc
+    : isThinkingActive || analyzingDoc || analyzingMedia
     ? "thinking"
     : isAiSpeaking
     ? "speaking"
@@ -2336,7 +2421,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
       <input
         ref={uploadPhotoInputRef}
         type="file"
-        accept="image/*,application/pdf,.txt,.md"
+        accept="image/*,video/*,application/pdf,.txt,.md"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -2481,7 +2566,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
             connecting={connecting}
             micMuted={micMuted}
             cameraActive={cameraActive}
-            analyzingDoc={analyzingDoc}
+            analyzingDoc={analyzingDoc || analyzingMedia}
             keyboardOpen={keyboardOpen}
             textOnlyMode={textOnlyMode}
             textInput={textInput}
@@ -2560,6 +2645,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
         }}
         onStartCamera={() => void startLiveCamera()}
         onTakePhoto={() => takePhotoInputRef.current?.click()}
+        onOpenVideoSheet={() => setFocusSheet("video")}
         onUploadFile={() => uploadPhotoInputRef.current?.click()}
         onSelectPreset={setSelectedPreset}
         onToggleContinuousCamera={toggleContinuousCamera}
@@ -2574,6 +2660,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
         onClose={() => setFocusSheet(null)}
         activeMachine={activeMachine}
         onAnalyzed={handleMediaAnalyzed}
+        onAnalyzingChange={setAnalyzingMedia}
         onError={(msg) =>
           onToast({ tone: "error", title: "Video error", detail: msg })
         }

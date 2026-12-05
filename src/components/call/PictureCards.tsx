@@ -27,6 +27,9 @@ export interface LatestMediaFinding {
   summary: string;
   findings: string[];
   kind: "video" | "image";
+  durationSec?: number;
+  thumbnailUrl?: string;
+  storageUrl?: string | null;
 }
 
 export interface PictureCardsProps {
@@ -321,38 +324,81 @@ export const PictureCards: React.FC<PictureCardsProps> = ({
           </motion.div>
         )}
 
-        {/* 6) LATEST VIDEO / MEDIA ANALYSIS CARD */}
+        {/* 6) LATEST VIDEO / MEDIA ANALYSIS CARD — thumbnail/first frame, duration, summary, findings chips */}
         {latestMedia && (
           <motion.div
             key={`media-${latestMedia.mediaId}`}
             {...animProps}
-            className="rounded-[20px] border border-[#22D3EE]/45 bg-[var(--calm-surface-strong)] p-3.5 space-y-2"
+            className="rounded-[22px] border border-[#22D3EE]/50 bg-[var(--calm-surface-strong)] overflow-hidden"
           >
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-[#22D3EE]/18 text-[#22D3EE] flex items-center justify-center shrink-0">
-                <Film className="w-6 h-6" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="font-mono text-xs font-extrabold text-[#22D3EE]">
-                  {latestMedia.machine}
+            {(latestMedia.thumbnailUrl || latestMedia.storageUrl) && (
+              <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
+                {latestMedia.thumbnailUrl ? (
+                  <img
+                    src={latestMedia.thumbnailUrl}
+                    alt={`${latestMedia.machine} ${latestMedia.kind}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : latestMedia.kind === "video" && latestMedia.storageUrl ? (
+                  <video
+                    src={`/api/media/${latestMedia.mediaId}/file`}
+                    preload="metadata"
+                    muted
+                    playsInline
+                    className="w-full h-full object-cover"
+                  />
+                ) : latestMedia.storageUrl ? (
+                  <img
+                    src={latestMedia.storageUrl}
+                    alt={`${latestMedia.machine} ${latestMedia.kind}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : null}
+
+                <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/75 border border-white/15 text-xs font-mono font-extrabold text-[#22D3EE]">
+                  <Film className="w-3.5 h-3.5" />
+                  <span>{latestMedia.machine}</span>
                 </div>
-                <p className="text-xs font-medium text-[var(--calm-text)] line-clamp-2">
-                  {latestMedia.summary}
-                </p>
-              </div>
-            </div>
-            {latestMedia.findings.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {latestMedia.findings.slice(0, 3).map((f, idx) => (
-                  <span
-                    key={idx}
-                    className="px-2.5 py-1 rounded-xl bg-[var(--calm-chip-bg)] border border-[var(--calm-border)] text-[11px] text-[var(--calm-text-secondary)]"
-                  >
-                    {f}
-                  </span>
-                ))}
+                {typeof latestMedia.durationSec === "number" && latestMedia.durationSec > 0 && (
+                  <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-black/80 border border-white/15 font-mono text-xs font-extrabold text-white tabular-nums">
+                    {latestMedia.durationSec}s
+                  </div>
+                )}
               </div>
             )}
+
+            <div className="p-3.5 space-y-2.5">
+              {!(latestMedia.thumbnailUrl || latestMedia.storageUrl) && (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 font-mono text-xs font-extrabold text-[#22D3EE]">
+                    <Film className="w-4 h-4" />
+                    <span>{latestMedia.machine}</span>
+                  </div>
+                  {typeof latestMedia.durationSec === "number" && latestMedia.durationSec > 0 && (
+                    <span className="px-2 py-0.5 rounded-lg bg-[var(--calm-chip-bg)] border border-[var(--calm-border)] font-mono text-xs font-bold text-[var(--calm-text)] tabular-nums">
+                      {latestMedia.durationSec}s
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <p className="text-xs font-medium text-[var(--calm-text)] leading-relaxed">
+                {latestMedia.summary}
+              </p>
+
+              {latestMedia.findings.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {latestMedia.findings.slice(0, 4).map((f, idx) => (
+                    <span
+                      key={idx}
+                      className="px-2.5 py-1 rounded-xl bg-[#22D3EE]/12 border border-[#22D3EE]/35 text-[11px] font-medium text-[var(--calm-text)]"
+                    >
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

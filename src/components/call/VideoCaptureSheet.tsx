@@ -1,31 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  CheckCircle2,
+  AlertTriangle,
+  Check,
   Circle,
   Film,
   Loader2,
   RotateCcw,
-  SendHorizontal,
   Square,
-  Upload,
   Video,
 } from "lucide-react";
+import {
+  inspectVideoBlob,
+  isVideoFile,
+  MAX_CLIENT_VIDEO_BYTES,
+  MediaAnalyzeResponse,
+  resolveVideoMimeType,
+  uploadVideoWithProgress,
+} from "../../lib/videoUpload";
 import { Sheet } from "../calm/Sheet";
 
-const MAX_RECORD_SECONDS = 30;
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+export type { MediaAnalyzeResponse };
 
-export interface MediaAnalyzeResponse {
-  mediaId: string;
-  kind: "video" | "image";
-  machine: string;
-  summary: string;
-  findings: string[];
-  durationSec?: number;
-  sizeBytes: number;
-  storageUrl?: string | null;
-  createdAt: string;
-}
+const MAX_RECORD_SECONDS = 30;
 
 export interface VideoCaptureSheetProps {
   open: boolean;
@@ -33,18 +29,22 @@ export interface VideoCaptureSheetProps {
   activeMachine: string;
   onAnalyzed: (result: MediaAnalyzeResponse, fileName: string) => void;
   onError: (msg: string) => void;
+  onAnalyzingChange?: (busy: boolean) => void;
 }
 
 function pickSupportedRecorderMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
   const candidates = [
     "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
     "video/webm",
     "video/mp4",
   ];
   for (const c of candidates) {
-    if (MediaRecorder.isTypeSupported(c)) return c;
+    try {
+      if (MediaRecorder.isTypeSupported(c)) return c;
+    } catch {
+      // ignore unsupported mime query
+    }
   }
   return "";
 }
@@ -55,17 +55,20 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
   activeMachine,
   onAnalyzed,
   onError,
+  onAnalyzingChange,
 }) => {
-  const [phase, setPhase] = useState<"idle" | "camera" | "recording" | "preview" | "uploading">(
-    "idle"
-  );
+  const [phase, setPhase] = useState<
+    "idle" | "camera" | "recording" | "preview" | "uploading"
+  >("idle");
   const [remainingSec, setRemainingSec] = useState(MAX_RECORD_SECONDS);
-  const [recordedSec, setRecordedSec] = useState(0);
+  const [uploadPct, setUploadPct] = useState(0);
   const [blobState, setBlobState] = useState<{
     blob: Blob;
     url: string;
     fileName: string;
     mimeType: string;
+    durationSec?: number;
+    thumbnailUrl?: string;
   } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -74,7 +77,8 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCaptureInputRef = useRef<HTMLInputElement | null>(null);
   const startTimeRef = useRef<number>(0);
 
   const stopCameraTracks = useCallback(() => {
@@ -109,10 +113,11 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
       clearPreview();
       setPhase("idle");
       setRemainingSec(MAX_RECORD_SECONDS);
-      setRecordedSec(0);
+      setUploadPct(0);
       setLocalError(null);
+      onAnalyzingChange?.(false);
     }
-  }, [open, stopCameraTracks, clearPreview]);
+  }, [open, stopCameraTracks, clearPreview, onAnalyzingChange]);
 
   useEffect(() => {
     return () => {
@@ -121,10 +126,44 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
     };
   }, [stopCameraTracks, blobState?.url]);
 
+  const preparePreviewFromBlob = useCallback(
+    async (blob: Blob, fileName: string, mimeType: string, knownDurationSec?: number) => {
+      setLocalError(null);
+      const inspected = await inspectVideoBlob(blob, knownDurationSec);
+      if (!inspected.ok) {
+        const msg =
+          inspected.code === "size"
+            ? `≤ 50 MB (${inspected.message})`
+            : inspected.code === "duration"
+            ? `≤ 60s (${inspected.message})`
+            : "MP4 / WebM / MOV";
+        setLocalError(msg);
+        onError(msg);
+        setPhase("idle");
+        return;
+      }
+
+      stopCameraTracks();
+      clearPreview();
+      const url = URL.createObjectURL(blob);
+      setBlobState({
+        blob,
+        url,
+        fileName,
+        mimeType,
+        durationSec: inspected.durationSec ?? knownDurationSec,
+        thumbnailUrl: inspected.thumbnailUrl,
+      });
+      setPhase("preview");
+    },
+    [clearPreview, onError, stopCameraTracks]
+  );
+
   const openRecorderCamera = async () => {
     setLocalError(null);
+    // Fallback to native camera capture input when MediaRecorder or getUserMedia is unavailable
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setLocalError("MediaRecorder unavailable — use file upload (MP4/WebM/MOV).");
+      nativeCaptureInputRef.current?.click();
       return;
     }
     try {
@@ -141,7 +180,8 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         }
       }, 40);
     } catch {
-      setLocalError("Camera/mic denied — pick a video file (max 50 MB).");
+      // iOS/Android webviews or denied inline camera: fallback to phone's native video camera input
+      nativeCaptureInputRef.current?.click();
     }
   };
 
@@ -170,12 +210,17 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         ? new MediaRecorder(streamRef.current, { mimeType: mime, videoBitsPerSecond: 1_500_000 })
         : new MediaRecorder(streamRef.current);
     } catch {
-      rec = new MediaRecorder(streamRef.current);
+      try {
+        rec = new MediaRecorder(streamRef.current);
+      } catch {
+        stopCameraTracks();
+        nativeCaptureInputRef.current?.click();
+        return;
+      }
     }
     recorderRef.current = rec;
     startTimeRef.current = Date.now();
     setRemainingSec(MAX_RECORD_SECONDS);
-    setRecordedSec(0);
     setPhase("recording");
 
     rec.ondataavailable = (ev) => {
@@ -189,7 +234,6 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         1,
         Math.min(MAX_RECORD_SECONDS, Math.round((Date.now() - startTimeRef.current) / 1000))
       );
-      setRecordedSec(elapsed);
       const outMime = (rec.mimeType || mime || "video/webm").split(";")[0];
       const ext = outMime.includes("mp4") ? "mp4" : "webm";
       const blob = new Blob(chunksRef.current, { type: outMime });
@@ -197,19 +241,19 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
-      if (blob.size > MAX_VIDEO_BYTES) {
-        setLocalError("50 MB max");
+      if (blob.size > MAX_CLIENT_VIDEO_BYTES) {
+        const msg = "≤ 50 MB";
+        setLocalError(msg);
+        onError(msg);
         setPhase("idle");
         return;
       }
-      const url = URL.createObjectURL(blob);
-      setBlobState({
+      void preparePreviewFromBlob(
         blob,
-        url,
-        fileName: `${activeMachine.toLowerCase()}-${Date.now()}.${ext}`,
-        mimeType: outMime,
-      });
-      setPhase("preview");
+        `${activeMachine.toLowerCase()}-${Date.now()}.${ext}`,
+        outMime,
+        elapsed
+      );
     };
 
     rec.start(500);
@@ -225,83 +269,80 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
 
   const handlePickFile = (file: File) => {
     setLocalError(null);
-    const lower = file.name.toLowerCase();
-    const okMime =
-      file.type === "video/mp4" ||
-      file.type === "video/webm" ||
-      file.type === "video/quicktime" ||
-      lower.endsWith(".mp4") ||
-      lower.endsWith(".webm") ||
-      lower.endsWith(".mov");
-
-    if (!okMime) {
-      setLocalError("MP4 / WebM / MOV");
+    if (!isVideoFile(file)) {
+      const msg = "MP4 / WebM / MOV";
+      setLocalError(msg);
+      onError(msg);
       return;
     }
-    if (file.size > MAX_VIDEO_BYTES) {
-      setLocalError("50 MB max");
-      return;
-    }
-    stopCameraTracks();
-    clearPreview();
-    const resolvedMime =
-      file.type ||
-      (lower.endsWith(".mov")
-        ? "video/quicktime"
-        : lower.endsWith(".webm")
-        ? "video/webm"
-        : "video/mp4");
-    const url = URL.createObjectURL(file);
-    setBlobState({
-      blob: file,
-      url,
-      fileName: file.name,
-      mimeType: resolvedMime,
-    });
-    setPhase("preview");
+    const resolvedMime = resolveVideoMimeType(file, file.name);
+    void preparePreviewFromBlob(file, file.name, resolvedMime);
   };
 
   const sendVideoForAnalysis = async () => {
     if (!blobState) return;
     setLocalError(null);
+    setUploadPct(0);
     setPhase("uploading");
+    onAnalyzingChange?.(true);
     try {
-      const res = await fetch("/api/media/analyze", {
-        method: "POST",
-        headers: {
-          "Content-Type": blobState.mimeType,
-          "x-file-name": encodeURIComponent(blobState.fileName),
-          "x-machine-id": activeMachine,
-          ...(recordedSec > 0 ? { "x-duration-sec": String(recordedSec) } : {}),
-        },
-        body: blobState.blob,
+      const data = await uploadVideoWithProgress({
+        blob: blobState.blob,
+        fileName: blobState.fileName,
+        machineId: activeMachine,
+        mimeType: blobState.mimeType,
+        durationSec: blobState.durationSec,
+        onProgress: (pct) => setUploadPct(pct),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-      onAnalyzed(data as MediaAnalyzeResponse, blobState.fileName);
+      onAnalyzed(
+        {
+          ...data,
+          durationSec: data.durationSec ?? blobState.durationSec,
+          thumbnailUrl: blobState.thumbnailUrl,
+        },
+        blobState.fileName
+      );
+      onAnalyzingChange?.(false);
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upload failed";
       setLocalError(msg);
       setPhase("preview");
+      onAnalyzingChange?.(false);
       onError(msg);
     }
   };
 
   const r = 24;
   const circ = 2 * Math.PI * r;
-  const progress = (MAX_RECORD_SECONDS - remainingSec) / MAX_RECORD_SECONDS;
-  const strokeOffset = circ * (1 - progress);
+  const recProgress = (MAX_RECORD_SECONDS - remainingSec) / MAX_RECORD_SECONDS;
+  const recStrokeOffset = circ * (1 - recProgress);
+
+  const upR = 26;
+  const upCirc = 2 * Math.PI * upR;
+  const upStrokeOffset = upCirc * (1 - uploadPct / 100);
 
   return (
-    <Sheet open={open} onClose={onClose} title={activeMachine} subtitle="≤ 30s · ≤ 50 MB">
+    <Sheet open={open} onClose={onClose} title={activeMachine} subtitle="≤ 30s REC · ≤ 60s · ≤ 50 MB">
       <div className="space-y-4">
+        {/* Native phone camera capture fallback (iOS/Android webviews) */}
         <input
-          ref={fileInputRef}
+          ref={nativeCaptureInputRef}
           type="file"
-          accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+          accept="video/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) handlePickFile(file);
+          }}
+        />
+        {/* Pick from gallery input */}
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="video/mp4,video/webm,video/quicktime,video/*"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -313,37 +354,38 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         {localError && (
           <div
             role="alert"
-            className="rounded-2xl border-2 border-[#EF4444] bg-[#EF4444]/15 px-3.5 py-2.5 text-xs font-mono font-bold text-[var(--calm-text)]"
+            className="rounded-2xl border-2 border-[#EF4444] bg-[#EF4444]/15 px-3.5 py-2.5 text-xs font-mono font-bold text-[var(--calm-text)] flex items-center gap-2"
           >
-            {localError}
+            <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+            <span>{localError}</span>
           </div>
         )}
 
-        {/* IDLE: Two BIG >= 64px Icon Buttons (Record or Pick File) */}
+        {/* IDLE: Two BIG >= 64px Pictogram Buttons (RECORD & PICK FROM GALLERY) */}
         {phase === "idle" && (
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
               onClick={() => void openRecorderCamera()}
               aria-label="Record video"
-              className="calm-btn min-h-[112px] rounded-3xl border-2 border-[#EF4444]/60 bg-[#EF4444]/15 text-[var(--calm-text)] flex flex-col items-center justify-center gap-2 p-4"
+              className="calm-btn min-h-[116px] rounded-3xl border-2 border-[#EF4444]/60 bg-[#EF4444]/15 text-[var(--calm-text)] flex flex-col items-center justify-center gap-2 p-4"
             >
-              <div className="w-14 h-14 rounded-full bg-[#EF4444] text-white flex items-center justify-center shadow-lg">
-                <Video className="w-7 h-7" />
+              <div className="w-16 h-16 rounded-full bg-[#EF4444] text-white flex items-center justify-center shadow-lg">
+                <Video className="w-8 h-8" />
               </div>
-              <span className="font-mono text-xs font-extrabold">30s REC</span>
+              <span className="font-mono text-xs font-extrabold tabular-nums">30s</span>
             </button>
 
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Upload video file"
-              className="calm-btn min-h-[112px] rounded-3xl border-2 border-[#22D3EE]/50 bg-[#22D3EE]/12 text-[var(--calm-text)] flex flex-col items-center justify-center gap-2 p-4"
+              onClick={() => galleryInputRef.current?.click()}
+              aria-label="Pick video from gallery"
+              className="calm-btn min-h-[116px] rounded-3xl border-2 border-[#22D3EE]/55 bg-[#22D3EE]/12 text-[var(--calm-text)] flex flex-col items-center justify-center gap-2 p-4"
             >
-              <div className="w-14 h-14 rounded-full bg-[#22D3EE] text-[#0B0D10] flex items-center justify-center shadow-lg">
-                <Upload className="w-7 h-7" />
+              <div className="w-16 h-16 rounded-full bg-[#22D3EE] text-[#0B0D10] flex items-center justify-center shadow-lg">
+                <Film className="w-8 h-8" />
               </div>
-              <span className="font-mono text-xs font-extrabold">MP4 / WEBM</span>
+              <span className="font-mono text-xs font-extrabold tabular-nums">≤ 50 MB</span>
             </button>
           </div>
         )}
@@ -379,7 +421,7 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
                       strokeWidth="5"
                       strokeLinecap="round"
                       strokeDasharray={circ}
-                      strokeDashoffset={strokeOffset}
+                      strokeDashoffset={recStrokeOffset}
                     />
                   </svg>
                   <span className="absolute font-mono text-sm font-extrabold text-white tabular-nums">
@@ -416,13 +458,52 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
         {/* PREVIEW / UPLOADING */}
         {(phase === "preview" || phase === "uploading") && blobState && (
           <div className="space-y-3">
-            <div className="rounded-3xl overflow-hidden bg-black aspect-video border border-[var(--calm-border-strong)]">
+            <div className="relative rounded-3xl overflow-hidden bg-black aspect-video border border-[var(--calm-border-strong)]">
               <video
                 src={blobState.url}
-                controls
+                poster={blobState.thumbnailUrl}
+                controls={phase !== "uploading"}
                 playsInline
                 className="w-full h-full object-contain"
               />
+
+              {/* Upload Progress Ring Overlay */}
+              {phase === "uploading" && (
+                <div className="absolute inset-0 bg-black/70 backdrop-blur-sm flex flex-col items-center justify-center gap-2">
+                  <div className="relative w-20 h-20 flex items-center justify-center">
+                    <svg viewBox="0 0 64 64" className="w-20 h-20 -rotate-90">
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r={upR}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.2)"
+                        strokeWidth="5"
+                      />
+                      <circle
+                        cx="32"
+                        cy="32"
+                        r={upR}
+                        fill="none"
+                        stroke="#22D3EE"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={upCirc}
+                        strokeDashoffset={upStrokeOffset}
+                      />
+                    </svg>
+                    <div className="absolute inset-0 flex items-center justify-center">
+                      {uploadPct >= 100 ? (
+                        <Loader2 className="w-7 h-7 text-[#22D3EE] animate-spin" />
+                      ) : (
+                        <span className="font-mono text-sm font-extrabold text-white tabular-nums">
+                          {uploadPct}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between text-xs font-mono text-[var(--calm-text-muted)] px-1">
@@ -431,6 +512,7 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
                 <span className="truncate">{blobState.fileName}</span>
               </span>
               <span className="shrink-0 tabular-nums">
+                {blobState.durationSec ? `${blobState.durationSec}s · ` : ""}
                 {(blobState.blob.size / (1024 * 1024)).toFixed(1)} MB
               </span>
             </div>
@@ -444,9 +526,9 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
                   setPhase("idle");
                 }}
                 aria-label="Retake"
-                className="calm-btn min-h-[64px] rounded-2xl border-2 border-[var(--calm-border-strong)] bg-[var(--calm-chip-bg)] text-[var(--calm-text)] font-bold flex items-center justify-center gap-2 disabled:opacity-45"
+                className="calm-btn min-h-[68px] rounded-2xl border-2 border-[var(--calm-border-strong)] bg-[var(--calm-chip-bg)] text-[var(--calm-text)] font-bold flex items-center justify-center gap-2 disabled:opacity-45"
               >
-                <RotateCcw className="w-6 h-6" />
+                <RotateCcw className="w-7 h-7" />
               </button>
 
               <button
@@ -454,14 +536,14 @@ export const VideoCaptureSheet: React.FC<VideoCaptureSheetProps> = ({
                 disabled={phase === "uploading"}
                 onClick={() => void sendVideoForAnalysis()}
                 aria-label="Send video"
-                className="calm-btn min-h-[64px] rounded-2xl bg-[#22C55E] text-[#052E16] font-extrabold flex items-center justify-center gap-2 shadow-lg disabled:opacity-65"
+                className="calm-btn min-h-[68px] rounded-2xl bg-[#22C55E] text-[#052E16] font-extrabold text-2xl flex items-center justify-center gap-2 shadow-lg disabled:opacity-65"
               >
                 {phase === "uploading" ? (
                   <Loader2 className="w-7 h-7 animate-spin" />
                 ) : (
                   <>
-                    <SendHorizontal className="w-6 h-6" />
-                    <CheckCircle2 className="w-5 h-5" />
+                    <Check className="w-8 h-8" strokeWidth={3.2} />
+                    <span>✓</span>
                   </>
                 )}
               </button>

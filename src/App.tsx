@@ -92,6 +92,7 @@ export default function App() {
   const [liveLotoByMachine, setLiveLotoByMachine] = useState<
     Record<string, { steps: number; confirmed: boolean }>
   >({});
+  const [liveAlarmByMachine, setLiveAlarmByMachine] = useState<Record<string, string | null>>({});
 
   const handleLiveLotoChange = useCallback(
     (machineId: string, checklist: LotoChecklist, confirmed: boolean) => {
@@ -105,6 +106,13 @@ export default function App() {
     },
     []
   );
+
+  const handleLiveAlarmChange = useCallback((machineId: string, alarmLabel: string | null) => {
+    setLiveAlarmByMachine((prev) => ({
+      ...prev,
+      [machineId.toUpperCase()]: alarmLabel,
+    }));
+  }, []);
 
   const setLanguage = useCallback((next: LanguagePreference) => {
     setLanguageState(next);
@@ -519,6 +527,7 @@ export default function App() {
             onJudgeEvent={setJudgeState}
             onWorkOrderCreated={handleWorkOrderCreated}
             onLiveLotoChange={handleLiveLotoChange}
+            onLiveAlarmChange={handleLiveAlarmChange}
             onToast={pushToast}
           />
         </div>
@@ -526,6 +535,7 @@ export default function App() {
           <SupervisorDashboard
             judgeState={judgeState}
             liveLotoByMachine={liveLotoByMachine}
+            liveAlarmByMachine={liveAlarmByMachine}
             onToast={pushToast}
           />
         )}
