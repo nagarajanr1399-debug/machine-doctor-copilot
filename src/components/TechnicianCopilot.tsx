@@ -1,33 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import {
-  Activity,
-  AlertTriangle,
-  BookOpen,
-  Camera,
-  Check,
-  ClipboardCheck,
-  Copy,
-  ExternalLink,
-  Eye,
-  FileText,
-  HeartPulse,
-  Image as ImageIcon,
-  ImagePlus,
-  KeyRound,
-  Lock,
-  MessageSquare,
-  Mic,
-  Package,
-  Radio,
-  RefreshCw,
-  ScanLine,
-  Send,
-  ShieldAlert,
-  Stethoscope,
-  Video,
-  X,
-} from "lucide-react";
 import {
   detectAllLanguagesInText,
   detectUnicodeLanguage,
@@ -52,15 +23,23 @@ import {
   ToolActionEvent,
   TranscriptEntry,
 } from "../types";
+import { Phone } from "lucide-react";
 import { DiagnosisReportData, DiagnosisReportModal } from "./DiagnosisReportModal";
-import { MachineVitalsCard, TriageLevel, VitalItem } from "./MachineVitalsCard";
-import { CallFocusCaptions } from "./avatar/CallFocusCaptions";
-import { HoloFloatingCards } from "./avatar/HoloFloatingCards";
-import { HoloStageBackdrop } from "./avatar/HoloStageBackdrop";
-import { HoloTechnicianAvatar, ShieldPulseMode } from "./avatar/HoloTechnicianAvatar";
-import { LatencyGauge } from "./avatar/LatencyGauge";
-import { LotoLockSequence } from "./avatar/LotoLockSequence";
-import { HoloPanel, HoloStat } from "./ui";
+import { TriageLevel, VitalItem } from "./MachineVitalsCard";
+import { Pill, Sheet, VisionSheet } from "./calm";
+import {
+  CallBottomDock,
+  CallCaptions,
+  CameraPiP,
+  DoctorAvatar,
+  DoctorAvatarState,
+  LatestMediaFinding,
+  MediaAnalyzeResponse,
+  PictureCards,
+  SafetyPictogramRail,
+  SettingsSheet,
+  VideoCaptureSheet,
+} from "./call";
 
 interface Props {
   externalStartTrigger: number;
@@ -316,8 +295,17 @@ export const TechnicianCopilot: React.FC<Props> = ({
   const [lotoShockwaveKey, setLotoShockwaveKey] = useState(0);
   const [captionActivityTick, setCaptionActivityTick] = useState(0);
   const [focusSheet, setFocusSheet] = useState<
-    "vitals" | "vision" | "transcript" | "tools" | "stage" | null
+    "settings" | "vision" | "video" | "transcript" | null
   >(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
+  const micMutedRef = useRef(false);
+  const [latestMedia, setLatestMedia] = useState<LatestMediaFinding | null>(null);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const micRecoveringRef = useRef(false);
+  const preferTextOnlyRef = useRef(false);
+  const lastCodeOverrideRef = useRef<string | undefined>(undefined);
+  const textInputRef = useRef<HTMLInputElement | null>(null);
   const [tokens, setTokens] = useState<TokenBreakdown | null>(null);
   const [recentTools, setRecentTools] = useState<ToolActionEvent[]>([]);
 
@@ -617,6 +605,27 @@ export const TechnicianCopilot: React.FC<Props> = ({
     liveConnectedRef.current = false;
   }, [cleanupAudioInput]);
 
+  const releaseWakeLock = useCallback(() => {
+    const wl = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (wl) {
+      void wl.release().catch(() => undefined);
+    }
+  }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: { request: (type: "screen") => Promise<{ release: () => Promise<void> }> };
+      };
+      if (!nav.wakeLock?.request) return;
+      if (wakeLockRef.current) return;
+      wakeLockRef.current = await nav.wakeLock.request("screen");
+    } catch {
+      // WakeLock unsupported or denied (non-fatal)
+    }
+  }, []);
+
   const stopSession = useCallback(
     (isUserStop = true) => {
       if (isUserStop) {
@@ -628,6 +637,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
         }
         setReconnectLabel(null);
       }
+      releaseWakeLock();
       teardownAttempt();
       pendingTextQueueRef.current = [];
       pendingPhotoQueueRef.current = [];
@@ -636,10 +646,12 @@ export const TechnicianCopilot: React.FC<Props> = ({
       setConnecting(false);
       setTextOnlyMode(false);
       setIsAiSpeaking(false);
+      setMicMuted(false);
+      micMutedRef.current = false;
       setFocusSheet(null);
       onSessionStateChange?.(false);
     },
-    [onSessionStateChange, teardownAttempt]
+    [onSessionStateChange, releaseWakeLock, teardownAttempt]
   );
 
   useEffect(() => {
@@ -717,6 +729,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
   }, []);
 
   // Attach AudioWorklet 16 kHz PCM16 capture onto an already-resumed AudioContext
+  // Includes MediaStreamTrack 'ended' & 'mute' listeners for automatic mic recovery (Phase 4)
   const attachMicrophoneWorklet = useCallback(
     async (inputCtx: AudioContext) => {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -742,6 +755,68 @@ export const TechnicianCopilot: React.FC<Props> = ({
       }
 
       micStreamRef.current = stream;
+
+      const scheduleMicRecovery = (reason: string) => {
+        if (manualStopRef.current || micRecoveringRef.current) return;
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        micRecoveringRef.current = true;
+        console.warn(`[mic] ${reason} — re-acquiring microphone chain`);
+        onToast({
+          tone: "warning",
+          title: "Reconnecting mic…",
+          detail: reason,
+        });
+        cleanupAudioInput();
+        window.setTimeout(() => {
+          if (manualStopRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+            micRecoveringRef.current = false;
+            return;
+          }
+          try {
+            const freshCtx = new AudioContext({ sampleRate: MIC_SAMPLE_RATE });
+            inputAudioCtxRef.current = freshCtx;
+            if (freshCtx.state === "suspended") void freshCtx.resume();
+            void attachMicrophoneWorklet(freshCtx)
+              .then(() => {
+                onToast({ tone: "success", title: "Microphone restored" });
+              })
+              .catch((err) => {
+                console.warn("[mic] auto-recovery failed:", err);
+                cleanupAudioInput();
+                setTextOnlyMode(true);
+                setWarningMsg("Mic lost — text mode active. Tap Mic to retry.");
+              })
+              .finally(() => {
+                micRecoveringRef.current = false;
+              });
+          } catch {
+            micRecoveringRef.current = false;
+          }
+        }, 450);
+      };
+
+      stream.getAudioTracks().forEach((track) => {
+        let muteTimer: number | null = null;
+        track.onended = () => {
+          if (muteTimer) window.clearTimeout(muteTimer);
+          scheduleMicRecovery("Mic track ended");
+        };
+        track.onmute = () => {
+          if (muteTimer) window.clearTimeout(muteTimer);
+          muteTimer = window.setTimeout(() => {
+            if (track.muted && track.readyState === "live" && !micMutedRef.current) {
+              scheduleMicRecovery("Mic track muted by OS");
+            }
+          }, 2500);
+        };
+        track.onunmute = () => {
+          if (muteTimer) {
+            window.clearTimeout(muteTimer);
+            muteTimer = null;
+          }
+        };
+      });
+
       await inputCtx.audioWorklet.addModule("/pcm-capture-worklet.js");
 
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
@@ -766,6 +841,10 @@ export const TechnicianCopilot: React.FC<Props> = ({
 
       workletNode.port.onmessage = (e: MessageEvent<{ pcmBuffer: ArrayBuffer; rms: number }>) => {
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+        if (micMutedRef.current) {
+          micLevelRef.current = 0;
+          return;
+        }
         const { pcmBuffer, rms } = e.data;
         micLevelRef.current = Math.min(1, rms * 4.2);
 
@@ -795,8 +874,45 @@ export const TechnicianCopilot: React.FC<Props> = ({
       setTextOnlyMode(false);
       setWarningMsg(null);
     },
-    []
+    [cleanupAudioInput, onToast, sendAudioConditions]
   );
+
+  // Resume suspended AudioContexts & re-acquire WakeLock on visibilitychange / pageshow / tap (Phase 4)
+  useEffect(() => {
+    const resumeAudioContexts = () => {
+      if (inputAudioCtxRef.current && inputAudioCtxRef.current.state === "suspended") {
+        void inputAudioCtxRef.current.resume().catch(() => undefined);
+      }
+      if (playerRef.current && (connected || connecting)) {
+        playerRef.current.prepareInUserGesture();
+      }
+      if (document.visibilityState === "visible" && (connected || connecting)) {
+        void acquireWakeLock();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        resumeAudioContexts();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", resumeAudioContexts);
+    window.addEventListener("pointerdown", resumeAudioContexts, { passive: true });
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", resumeAudioContexts);
+      window.removeEventListener("pointerdown", resumeAudioContexts);
+    };
+  }, [acquireWakeLock, connected, connecting]);
+
+  const toggleMicMute = useCallback(() => {
+    setMicMuted((prev) => {
+      const next = !prev;
+      micMutedRef.current = next;
+      if (next) micLevelRef.current = 0;
+      return next;
+    });
+  }, []);
 
   const retryMic = useCallback(async () => {
     setErrorMsg(null);
@@ -830,6 +946,8 @@ export const TechnicianCopilot: React.FC<Props> = ({
       const isRetry = Boolean(opts?._isRetry);
       if (!isRetry && (connected || connecting)) return;
       const preferTextOnly = Boolean(opts?.textOnly);
+      preferTextOnlyRef.current = preferTextOnly;
+      lastCodeOverrideRef.current = opts?.codeOverride;
 
       if (!isRetry) {
         manualStopRef.current = false;
@@ -875,20 +993,42 @@ export const TechnicianCopilot: React.FC<Props> = ({
       const qs = new URLSearchParams({ lang: language });
       if (code) qs.set("code", code);
 
-      let wsErrored = false;
       const ws = new WebSocket(`${proto}//${window.location.host}/ws/session?${qs.toString()}`);
       wsRef.current = ws;
 
-      // 4.3 10-second live_connected timeout so UI never hangs in Connecting...
+      // 4.3 15-second live_connected timeout so UI never hangs in Connecting...
       connectTimeoutRef.current = window.setTimeout(() => {
         if (!liveConnectedRef.current) {
+          console.warn("[ws] live_connected handshake timed out after 15000ms");
+          teardownAttempt();
+          if (!manualStopRef.current && retryAttemptRef.current < 3) {
+            const attempt = retryAttemptRef.current + 1;
+            retryAttemptRef.current = attempt;
+            const backoffMs = attempt === 1 ? 1000 : attempt === 2 ? 2000 : 4000;
+            setConnected(false);
+            setConnecting(true);
+            setReconnectLabel(`Reconnecting… (${attempt}/3)`);
+            onToast({
+              tone: "warning",
+              title: "Connection timed out",
+              detail: `Retrying (${attempt}/3)…`,
+            });
+            retryTimerRef.current = window.setTimeout(() => {
+              void startSession({
+                textOnly: preferTextOnlyRef.current,
+                codeOverride: lastCodeOverrideRef.current,
+                _isRetry: true,
+              });
+            }, backoffMs);
+            return;
+          }
           stopSession(false);
-          const msg = "Could not reach Gemini Live — tap Retry";
+          const msg = "Could not reach Gemini Live (15s timeout) — tap Retry";
           setReconnectLabel(null);
           setErrorMsg(msg);
           onToast({ tone: "error", title: "Connection timed out", detail: msg });
         }
-      }, 10000);
+      }, 15000);
 
       ws.onopen = () => {
         if (preferTextOnly || !preInputCtx) {
@@ -934,6 +1074,7 @@ export const TechnicianCopilot: React.FC<Props> = ({
           }
           setConnecting(false);
           setConnected(true);
+          void acquireWakeLock();
           onSessionStateChange?.(true);
           onJudgeEvent((prev) => ({ ...prev, nativeAudioConnected: true }));
           onToast({
@@ -1308,7 +1449,35 @@ export const TechnicianCopilot: React.FC<Props> = ({
         } else if (msg.type === "warning") {
           setWarningMsg(msg.message);
         } else if (msg.type === "reconnecting") {
+          setReconnectLabel(String(msg.message || "Reconnecting…"));
           setWarningMsg(msg.message);
+        } else if (msg.type === "live_disconnected") {
+          const reason = String(msg.reason || msg.message || "Live stream dropped");
+          console.warn("[ws] live_disconnected received:", reason);
+          if (!manualStopRef.current && retryAttemptRef.current < 3) {
+            teardownAttempt();
+            const attempt = retryAttemptRef.current + 1;
+            retryAttemptRef.current = attempt;
+            const backoffMs = attempt === 1 ? 1000 : attempt === 2 ? 2000 : 4000;
+            setConnected(false);
+            setConnecting(true);
+            setReconnectLabel(`Reconnecting… (${attempt}/3)`);
+            onToast({
+              tone: "warning",
+              title: "Call interrupted",
+              detail: `${reason} — retry ${attempt}/3`,
+            });
+            retryTimerRef.current = window.setTimeout(() => {
+              void startSession({
+                textOnly: preferTextOnlyRef.current,
+                codeOverride: lastCodeOverrideRef.current,
+                _isRetry: true,
+              });
+            }, backoffMs);
+          } else {
+            setErrorMsg(`${reason} — tap Retry`);
+            stopSession(false);
+          }
         } else if (msg.type === "error") {
           const message = String(msg.message || "Live session error");
           if (msg.code === "UNAUTHORIZED_CODE") {
@@ -1328,11 +1497,10 @@ export const TechnicianCopilot: React.FC<Props> = ({
       };
 
       ws.onerror = () => {
-        wsErrored = true;
+        console.warn("[ws] socket error event");
       };
 
       ws.onclose = (ev) => {
-        const wasSessionReady = sessionReadyRef.current;
         const wasLiveConnected = liveConnectedRef.current;
         teardownAttempt();
 
@@ -1358,18 +1526,27 @@ export const TechnicianCopilot: React.FC<Props> = ({
           return;
         }
 
-        // Auto-retry up to 2 times (1.5s, 3s) if closed with 1006 (or errored) BEFORE session_ready
-        if (!wasSessionReady && (ev.code === 1006 || wsErrored) && retryAttemptRef.current < 2) {
+        // Auto-reconnect on unexpected close with exponential backoff 1s -> 2s -> 4s (3 attempts),
+        // preserving transcript and picture cards
+        const dropDetail = `WS closed (code ${ev.code || 0}${ev.reason ? `: ${ev.reason}` : ""})`;
+        console.warn("[ws] unexpected close:", dropDetail);
+
+        if (retryAttemptRef.current < 3) {
           const attempt = retryAttemptRef.current + 1;
           retryAttemptRef.current = attempt;
-          const backoffMs = attempt === 1 ? 1500 : 3000;
+          const backoffMs = attempt === 1 ? 1000 : attempt === 2 ? 2000 : 4000;
           setConnected(false);
           setConnecting(true);
-          setReconnectLabel(`Reconnecting… (${attempt}/2)`);
+          setReconnectLabel(`Reconnecting… (${attempt}/3)`);
+          onToast({
+            tone: "warning",
+            title: "Reconnecting call…",
+            detail: `${dropDetail} (${attempt}/3)`,
+          });
           retryTimerRef.current = window.setTimeout(() => {
             void startSession({
-              textOnly: preferTextOnly,
-              codeOverride: opts?.codeOverride,
+              textOnly: preferTextOnlyRef.current,
+              codeOverride: lastCodeOverrideRef.current,
               _isRetry: true,
             });
           }, backoffMs);
@@ -1377,18 +1554,20 @@ export const TechnicianCopilot: React.FC<Props> = ({
         }
 
         setReconnectLabel(null);
-        if (!wasLiveConnected) {
-          const closeMsg =
-            ev.reason ||
-            (ev.code && ev.code !== 1000
-              ? `Connection closed (${ev.code}) — tap Retry`
-              : "Could not reach Gemini Live — tap Retry");
-          setErrorMsg((prev) => prev || closeMsg);
-        }
+        const closeMsg =
+          ev.reason ||
+          (ev.code && ev.code !== 1000
+            ? `Connection dropped (${ev.code}) — tap Retry`
+            : wasLiveConnected
+            ? "Call disconnected — tap Retry"
+            : "Could not reach Gemini Live — tap Retry");
+        setErrorMsg((prev) => prev || closeMsg);
+        onToast({ tone: "error", title: "Connection lost", detail: closeMsg });
         stopSession(false);
       };
     },
     [
+      acquireWakeLock,
       activeAlarmCode,
       activeLangMeta.englishName,
       activeLangMeta.htmlLang,
@@ -2031,15 +2210,52 @@ export const TechnicianCopilot: React.FC<Props> = ({
       ? "SERIOUS"
       : "STABLE";
 
-  const shieldPulse: ShieldPulseMode =
-    safetyShieldActive || orbStatus === "error"
-      ? "red"
-      : lotoConfirmed
-      ? "green"
-      : !lotoConfirmed &&
-        (connected || connecting || Boolean(resolvedAlarm) || escalatedOverlay || stage === "ESCALATE")
-      ? "amber"
-      : "none";
+  const handleMediaAnalyzed = useCallback(
+    (result: MediaAnalyzeResponse, fileName: string) => {
+      const targetMachine =
+        result.machine && result.machine !== "UNKNOWN" ? result.machine : activeMachine;
+      setLatestMedia({
+        mediaId: result.mediaId,
+        machine: targetMachine,
+        summary: result.summary,
+        findings: result.findings || [],
+        kind: result.kind,
+      });
+      appendTranscript("user", `${fileName} · ${targetMachine}`, undefined, {
+        icon: "camera",
+      });
+
+      const findingsSuffix =
+        result.findings && result.findings.length > 0
+          ? ` Findings: ${result.findings.join("; ")}.`
+          : "";
+      const docPayload = {
+        summary: `${result.summary}${findingsSuffix}`,
+        fileName,
+        machineId: targetMachine,
+      };
+
+      if (
+        !wsRef.current ||
+        wsRef.current.readyState !== WebSocket.OPEN ||
+        !liveConnectedRef.current
+      ) {
+        pendingDocQueueRef.current.push(docPayload);
+        if (!connected && !connecting) {
+          void startSession({ textOnly: true });
+        }
+      } else {
+        wsRef.current.send(JSON.stringify({ type: "document_context", ...docPayload }));
+      }
+
+      onToast({
+        tone: "success",
+        title: `${targetMachine} · ${result.kind}`,
+        detail: result.summary.slice(0, 90),
+      });
+    },
+    [activeMachine, appendTranscript, connected, connecting, onToast, startSession]
+  );
 
   const isCallFocus = connected || connecting;
   const lastUserEntry = [...transcript].reverse().find((t) => t.role === "user");
@@ -2053,13 +2269,8 @@ export const TechnicianCopilot: React.FC<Props> = ({
     ? detectUnicodeLanguage(partialAgent) || effectiveLang
     : lastAgentEntry?.lang || effectiveLang;
 
-  const sheetOverlayClass =
-    "fixed inset-x-0 bottom-0 md:inset-x-auto md:top-20 md:bottom-4 md:right-4 md:w-[480px] z-20 max-h-[72vh] md:max-h-none overflow-y-auto rounded-t-3xl md:rounded-3xl border border-[var(--hud-border-strong)] bg-[var(--hud-bg-elevated)] shadow-2xl p-4 sm:p-5";
-
   const latestPartEvent =
     recentTools.find((e) => e.tool === "check_spare_parts_inventory") || null;
-  const latestWoEvent =
-    recentTools.find((e) => e.tool.includes("work_order")) || null;
   const matchedPart =
     partsCatalog.find((p) => {
       if (latestPartEvent?.summary && latestPartEvent.summary.includes(p.part_no)) return true;
@@ -2067,9 +2278,49 @@ export const TechnicianCopilot: React.FC<Props> = ({
       return false;
     }) || null;
 
+  const hasCards =
+    Boolean(readbackCard) ||
+    escalatedOverlay ||
+    citations.length > 0 ||
+    Boolean(matchedPart || latestPartEvent) ||
+    Boolean(latestMedia);
+
+  const lotoWarningActive = Boolean(
+    safetyShieldActive ||
+      (!lotoConfirmed &&
+        (stage === "FIX" || (warningMsg && /loto/i.test(warningMsg))))
+  );
+
+  const avatarState: DoctorAvatarState = lotoWarningActive
+    ? "stop"
+    : reconnectLabel
+    ? "reconnecting"
+    : errorMsg && !connected
+    ? "error"
+    : readbackCard?.mode === "created" || readbackCard?.mode === "debrief_saved"
+    ? "wo_created"
+    : isThinkingActive || analyzingDoc
+    ? "thinking"
+    : isAiSpeaking
+    ? "speaking"
+    : connected
+    ? "listening"
+    : "idle";
+
+  const avatarLookDirection = hasCards ? "right" : "center";
+
+  const latencyBadgeTone =
+    lastLatencyMs === null
+      ? "border-[var(--calm-border)] bg-[var(--calm-chip-bg)] text-[var(--calm-text-muted)]"
+      : lastLatencyMs < 1000
+      ? "border-[#22C55E]/50 bg-[#22C55E]/15 text-[#22C55E]"
+      : lastLatencyMs < 1500
+      ? "border-[#F59E0B]/50 bg-[#F59E0B]/15 text-[#F59E0B]"
+      : "border-[#EF4444]/50 bg-[#EF4444]/15 text-[#EF4444]";
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-5">
-      {/* Always-mounted file inputs so 1-tap photo/upload works in Call Focus mode */}
+    <div className="max-w-7xl mx-auto px-3 sm:px-6 pb-6 space-y-3.5">
+      {/* Always-mounted file inputs for 1-tap photo & document upload */}
       <input
         ref={takePhotoInputRef}
         type="file"
@@ -2094,1348 +2345,320 @@ export const TechnicianCopilot: React.FC<Props> = ({
         }}
       />
 
-      {/* SAFETY PRIORITY LAYER — Always ABOVE the avatar & sheets at full contrast, NEVER hidden or blurred */}
-      <div className="relative z-30 space-y-3">
-        {/* Status / Error / Access Code Banners */}
-        <div aria-live="polite" className="space-y-2.5">
-          {needsAccessCode && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveAccessCode(accessCodeDraft.trim());
-                setNeedsAccessCode(false);
-                void startSession({ codeOverride: accessCodeDraft.trim() });
-              }}
-              className="hud-panel safety-priority-surface p-4 border-[#F59E0B]/70 flex flex-wrap items-center gap-3"
-            >
-              <KeyRound className="w-5 h-5 text-[#F59E0B] shrink-0" />
-              <div className="flex-1 min-w-[200px]">
-                <div className="text-sm font-semibold">Demo Access Code Required</div>
-                <div className="text-xs text-[var(--hud-text-muted)]">
-                  Enter DEMO_ACCESS_CODE to authorize this browser session.
-                </div>
-              </div>
-              <input
-                type="password"
-                value={accessCodeDraft}
-                onChange={(e) => setAccessCodeDraft(e.target.value)}
-                placeholder="Access code..."
-                className="min-h-[56px] px-3.5 py-2 rounded-xl border border-[var(--hud-border-strong)] bg-[var(--hud-input-bg)] text-sm font-mono"
-              />
-              <button
-                type="submit"
-                className="hud-btn min-h-[56px] px-5 py-2.5 rounded-xl bg-[#22D3EE] text-[#07090D] text-xs font-bold"
-              >
-                Unlock & Connect
-              </button>
-            </form>
-          )}
-
-          {errorMsg && (
-            <div
-              role="alert"
-              className="hud-panel safety-priority-surface px-4 py-3 border-[#EF4444]/80 flex flex-wrap items-center justify-between gap-3 text-sm"
-            >
-              <div className="flex items-center gap-2.5 text-red-400">
-                <AlertTriangle className="w-5 h-5 shrink-0" />
-                <span className="font-semibold text-[var(--hud-text)]">{errorMsg}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void startSession()}
-                  className="hud-btn min-h-[56px] px-4 py-2 rounded-xl bg-[#EF4444] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                  <span>Retry</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setErrorMsg(null)}
-                  className="min-h-[56px] px-4 py-2 rounded-xl border border-[var(--hud-border)] text-xs font-medium text-[var(--hud-text-secondary)] hover:text-[var(--hud-text)]"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
-
-          {warningMsg && (
-            <div
-              role="alert"
-              className="hud-panel safety-priority-surface px-4 py-3 border-[#F59E0B]/80 flex flex-wrap items-center justify-between gap-3 text-sm"
-            >
-              <div className="flex items-center gap-2.5 text-[#F59E0B]">
-                <ShieldAlert className="w-5 h-5 shrink-0" />
-                <span className="font-semibold text-[var(--hud-text)]">{warningMsg}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                {textOnlyMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (connected || connecting) void retryMic();
-                      else void startSession();
-                    }}
-                    className="hud-btn min-h-[56px] px-4 py-2 rounded-xl bg-[#F59E0B] text-[#07090D] text-xs font-bold inline-flex items-center gap-1.5"
-                  >
-                    <Mic className="w-4 h-4" />
-                    <span>Retry mic</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setWarningMsg(null)}
-                  className="min-h-[56px] px-4 py-2 rounded-xl border border-[var(--hud-border)] text-xs font-medium text-[var(--hud-text-secondary)] hover:text-[var(--hud-text)]"
-                >
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Read-Back Confirmation Card / Perforated Green Created Ticket — Full contrast ABOVE avatar */}
-        <AnimatePresence mode="wait">
-          {readbackCard && (
-            <motion.div
-              key={readbackCard.mode + (readbackCard.wo_id || "")}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ type: "spring", stiffness: 260, damping: 24 }}
-              className={`safety-priority-surface rounded-[20px] border-2 p-4 sm:p-5 relative overflow-hidden ${
-                readbackCard.mode === "created" || readbackCard.mode === "debrief_saved"
-                  ? "border-[#22C55E]"
-                  : "border-[#F59E0B]"
-              }`}
-            >
-              {readbackCard.mode === "confirming" ? (
-                <div className="space-y-2.5" lang={activeLangMeta.htmlLang}>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-xs font-mono uppercase tracking-wider text-[#F59E0B] font-bold">
-                      {ui.readbackTitle}
-                    </span>
-                    <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-[#F59E0B]/20 text-[#F59E0B]">
-                      {ui.readbackWaiting}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div
-                      className={`p-2.5 rounded-lg border ${
-                        readbackCard.changedFields?.includes("machine_id")
-                          ? "border-[#F59E0B] bg-[#F59E0B]/20"
-                          : "border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]"
-                      }`}
-                    >
-                      <div className="text-[10px] font-mono text-[var(--hud-text-muted)]">{ui.readbackMachine}</div>
-                      <div className="font-mono font-bold mt-0.5">{readbackCard.machine_id}</div>
-                    </div>
-                    <div
-                      className={`p-2.5 rounded-lg border ${
-                        readbackCard.changedFields?.includes("priority")
-                          ? "border-[#F59E0B] bg-[#F59E0B]/20"
-                          : "border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]"
-                      }`}
-                    >
-                      <div className="text-[10px] font-mono text-[var(--hud-text-muted)]">{ui.readbackPriority}</div>
-                      <div className="font-mono font-bold mt-0.5">{readbackCard.priority || "medium"}</div>
-                    </div>
-                    <div className="col-span-2 p-2.5 rounded-lg border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]">
-                      <div className="text-[10px] font-mono text-[var(--hud-text-muted)]">{ui.readbackFault}</div>
-                      <div className="font-medium mt-0.5">{readbackCard.fault_summary}</div>
-                    </div>
-                    {readbackCard.parts_needed && readbackCard.parts_needed.length > 0 && (
-                      <div className="col-span-2 sm:col-span-4 p-2.5 rounded-lg border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]">
-                        <div className="text-[10px] font-mono text-[var(--hud-text-muted)]">{ui.readbackParts}</div>
-                        <div className="font-mono mt-0.5">{readbackCard.parts_needed.join(", ")}</div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="h-1 rounded-full overflow-hidden bg-white/10">
-                    <div className="h-full w-1/2 hud-skeleton" />
-                  </div>
-                </div>
-              ) : (
-                /* Perforated Green Ticket on Created / Saved */
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-dashed border-[#22C55E]/60">
-                    <div>
-                      <span className="text-[11px] font-mono uppercase text-[#22C55E]">
-                        CMMS Ticket Confirmed
-                      </span>
-                      <div className="text-lg font-mono font-bold text-[#22C55E]">
-                        {readbackCard.wo_id || readbackCard.debrief_id} created
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {readbackCard.cmms_url && (
-                        <a
-                          href={readbackCard.cmms_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="hud-btn min-h-[56px] px-4 py-2 rounded-xl border border-[#22C55E]/60 bg-[#22C55E]/15 text-[#22C55E] text-xs font-bold inline-flex items-center gap-1.5"
-                        >
-                          <ExternalLink className="w-4 h-4 shrink-0" />
-                          <span>MaintainX</span>
-                        </a>
-                      )}
-                      {readbackCard.wo_id && (
-                        <button
-                          type="button"
-                          onClick={() => copyWorkOrderId(readbackCard.wo_id!)}
-                          className="hud-btn min-h-[56px] px-4 py-2 rounded-xl bg-[#22C55E] text-[#07090D] text-xs font-bold inline-flex items-center gap-1.5"
-                        >
-                          {copiedId ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                          <span>{copiedId ? "Copied" : "Copy ID"}</span>
-                        </button>
-                      )}
-                      {rxReport && (
-                        <button
-                          type="button"
-                          onClick={() => setRxOpen(true)}
-                          className="hud-btn min-h-[56px] px-4 py-2 rounded-xl bg-[#2DD4BF] hover:bg-teal-300 text-[#07090D] text-xs font-bold inline-flex items-center gap-1.5"
-                        >
-                          <Stethoscope className="w-4 h-4" />
-                          <span>Diagnosis Report (Rx) · PDF / Share</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setReadbackCard(null)}
-                        aria-label="Close ticket notice"
-                        className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                      >
-                        <X className="w-5 h-5" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="text-xs flex flex-wrap items-center justify-between gap-2 font-mono">
-                    <span>
-                      {readbackCard.machine_id} · {readbackCard.priority}
-                    </span>
-                    <span className="text-[#22C55E] font-semibold">LOTO ✓</span>
-                  </div>
-                  <p className="text-sm">{readbackCard.fault_summary}</p>
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* LOTO SAFETY LOCK SEQUENCE — Always ABOVE avatar, solid full contrast */}
-        <LotoLockSequence
-          title={ui.lotoTitle}
-          confirmedBanner={ui.lotoConfirmedBanner}
-          lockedBanner={ui.lotoLockedBanner}
-          activeMachine={activeMachine}
-          steps={ui.lotoSteps}
-          checklist={lotoChecklist}
-          lotoConfirmed={lotoConfirmed}
-          lotoJustBurst={lotoJustBurst}
-          htmlLang={activeLangMeta.htmlLang}
-          onToggle={toggleLotoItem}
-        />
-      </div>
-
-      {/* Call Focus Sheet Dismiss Backdrop (stays below Safety Priority Layer z-30) */}
-      {isCallFocus && focusSheet !== null && (
-        <button
-          type="button"
-          aria-label="Close"
-          onClick={() => setFocusSheet(null)}
-          className="fixed inset-0 z-[15] bg-black/55 cursor-default"
-        />
-      )}
-
-      {/* Main Holo-Command 12-Column Grid (switches smoothly to Call Focus Arena during live call) */}
-      <div className={isCallFocus ? "space-y-4" : "grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"}>
-        {/* 1. HOLO TECHNICIAN AVATAR STAGE (Top Left 7 cols, or Full Width in Call Focus) */}
-        <HoloPanel
-          as="section"
-          tone="cyan"
-          edgeGlow
-          grid={false}
-          className={
-            isCallFocus
-              ? "w-full flex flex-col justify-between gap-4"
-              : "lg:col-span-7 flex flex-col justify-between gap-4"
+      {/* STICKY TOP SAFETY RAIL — Always on top, full contrast, >=64px LOTO pictograms */}
+      <SafetyPictogramRail
+        activeMachine={activeMachine}
+        checklist={lotoChecklist}
+        lotoConfirmed={lotoConfirmed}
+        safetyBlocked={lotoWarningActive}
+        stage={stage}
+        escalatedOverlay={escalatedOverlay}
+        stages={stages}
+        ui={ui}
+        htmlLang={activeLangMeta.htmlLang}
+        errorMsg={errorMsg}
+        warningMsg={warningMsg}
+        reconnectLabel={reconnectLabel}
+        textOnlyMode={textOnlyMode}
+        connected={connected}
+        connecting={connecting}
+        needsAccessCode={needsAccessCode}
+        accessCodeDraft={accessCodeDraft}
+        onAccessCodeChange={setAccessCodeDraft}
+        onSubmitAccessCode={() => {
+          saveAccessCode(accessCodeDraft.trim());
+          setNeedsAccessCode(false);
+          void startSession({ codeOverride: accessCodeDraft.trim() });
+        }}
+        onToggleLoto={toggleLotoItem}
+        onSelectStage={(st) => {
+          const stageLocked =
+            !lotoConfirmed && (st === "FIX" || st === "CLOSEOUT" || st === "DEBRIEF");
+          if (stageLocked) return;
+          setStage(st);
+          setEscalatedOverlay(false);
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: "stage_request", stage: st }));
           }
-        >
-          <HoloStageBackdrop cameraActive={cameraActive} camStream={camStreamState} />
+        }}
+        onRetrySession={() => void startSession()}
+        onRetryMic={() => void retryMic()}
+        onDismissError={() => setErrorMsg(null)}
+        onDismissWarning={() => setWarningMsg(null)}
+      />
 
-          <div className="relative z-10 flex flex-col justify-between gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#22D3EE]">
-                  Voice Core · {activeMachine}
-                </span>
-                <h1 className="text-base sm:text-lg font-display font-bold tracking-tight flex items-center gap-2 flex-wrap">
-                  <span>Hands-Free Floor Copilot</span>
-                  {language === "auto" && detectedAutoLang && (
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/45 text-[#22D3EE]">
-                      {ui.detectedPrefix}: {getLanguageMeta(detectedAutoLang).englishName}
-                    </span>
-                  )}
-                  {activeLangMeta.tier === "beta" && (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[#F59E0B]/15 border border-[#F59E0B]/45 text-[#F59E0B]">
-                      {activeLangMeta.betaWarning}
-                    </span>
-                  )}
-                </h1>
-              </div>
-            </div>
-
-            {/* Centered Holo Technician Avatar + Vertical Latency/Audio Control Column Beside It */}
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 py-1">
-              <HoloTechnicianAvatar
-                status={orbStatus}
-                isThinking={isThinkingActive || analyzingDoc}
-                lotoConfirmed={lotoConfirmed}
-                shieldPulse={shieldPulse}
-                lotoShockwaveKey={lotoShockwaveKey}
-                focusMode={isCallFocus}
-                bargeInMs={bargeInMs}
-                micLevelRef={micLevelRef}
-                playerRef={playerRef}
-                errorMessage={errorMsg}
-                reconnectLabel={reconnectLabel}
-                labels={ui}
-                onOrbClick={() => {
-                  if (connected || connecting) stopSession(true);
-                  else void startSession();
-                }}
-                onRetryMic={() => void retryMic()}
-              />
-
-              <LatencyGauge
-                lastLatencyMs={lastLatencyMs}
-                samplesMs={clientLatencySamples}
-                pulseKey={latencyPulseKey}
-                rnnoiseOn={rnnoiseOn}
-                rnnoiseReady={rnnoiseReady}
-                noiseOn={noiseOn}
-                rnnoiseTitle={
-                  rnnoiseReady === false
-                    ? "RNNoise could not load in this browser; using browser noise suppression"
-                    : "On-device RNNoise noise suppression"
-                }
-                factoryNoiseLabel={ui.factoryNoise}
-                onToggleRnnoise={toggleRnnoise}
-                onToggleNoise={toggleNoiseBed}
-              />
-            </div>
-
-            {/* Always-Visible Text Input + Quick-Reply Chips (idle, in-call, text mode, focus mode, desktop & mobile) */}
-            <div className="pt-3 border-t border-[var(--hud-border)] space-y-2.5 w-full">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendTextUtterance(textInput);
-                }}
-                className="flex items-center gap-2 w-full"
-              >
-                <input
-                  type="text"
-                  lang={activeLangMeta.htmlLang}
-                  value={textInput}
-                  onChange={(e) => setTextInput(e.target.value)}
-                  placeholder={ui.typePlaceholder}
-                  aria-label={ui.typePlaceholder}
-                  className="flex-1 min-w-0 min-h-[56px] px-3.5 py-2 text-[15px] rounded-xl border border-[var(--hud-border-strong)] bg-[var(--hud-input-bg)] placeholder:text-[var(--hud-text-muted)] focus:border-[#22D3EE] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  lang={activeLangMeta.htmlLang}
-                  className="hud-btn min-h-[56px] px-5 py-2.5 rounded-xl bg-[#22D3EE] hover:bg-cyan-300 text-[#07090D] text-sm font-bold inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{ui.sendBtn}</span>
-                </button>
-              </form>
-
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-                {ui.quickChips.map((phrase) => (
-                  <button
-                    key={phrase}
-                    type="button"
-                    lang={activeLangMeta.htmlLang}
-                    onClick={() => sendTextUtterance(phrase)}
-                    className="hud-btn min-h-[56px] px-4 py-2 rounded-full border border-[var(--hud-border)] bg-[var(--hud-chip-bg)] hover:border-[#22D3EE]/60 text-xs whitespace-nowrap shrink-0"
-                  >
-                    {phrase}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Call Focus Mode: Live Auto-Fading Captions + Icon-Only Bottom Dock */}
-            {isCallFocus && (
-              <div className="space-y-3">
-                <CallFocusCaptions
-                  userLine={captionUserLine}
-                  agentLine={captionAgentLine}
-                  userLang={captionUserLang}
-                  agentLang={captionAgentLang}
-                  activityTick={captionActivityTick}
-                />
-
-                {/* Icon-only bottom dock: 1-tap vision controls + collapsed panel sheets (all >= 56px) */}
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-[var(--hud-border)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void startLiveCamera();
-                      setFocusSheet("vision");
-                    }}
-                    aria-label="Live Camera"
-                    title="Live Camera"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      visionMode === "camera" && cameraActive
-                        ? "border-[#22D3EE] bg-[#22D3EE]/18 text-[#22D3EE]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <Video className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => takePhotoInputRef.current?.click()}
-                    aria-label={ui.takePhoto}
-                    title={ui.takePhoto}
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      visionMode === "photo"
-                        ? "border-[#22D3EE] bg-[#22D3EE]/18 text-[#22D3EE]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <Camera className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={analyzingDoc}
-                    onClick={() => uploadPhotoInputRef.current?.click()}
-                    aria-label={ui.uploadLabel}
-                    title={ui.uploadLabel}
-                    className="hud-btn min-h-[56px] min-w-[56px] rounded-2xl border border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)] flex items-center justify-center transition-colors"
-                  >
-                    <ImagePlus className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopCamera();
-                      setVisionMode("simulator");
-                      setFocusSheet("vision");
-                    }}
-                    aria-label="HMI Sim"
-                    title="HMI Sim"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      visionMode === "simulator"
-                        ? "border-[#22D3EE] bg-[#22D3EE]/18 text-[#22D3EE]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <ScanLine className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={sendAlarmFrame}
-                    aria-label={ui.sendAlarmFrame}
-                    title={ui.sendAlarmFrame}
-                    className="hud-btn min-h-[56px] min-w-[56px] rounded-2xl bg-[#22D3EE] hover:bg-cyan-300 text-[#07090D] flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.35)]"
-                  >
-                    <Send className="w-5 h-5" />
-                  </button>
-
-                  <span className="h-8 w-px bg-[var(--hud-border)] mx-1 hidden sm:inline-block" aria-hidden="true" />
-
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet((prev) => (prev === "vitals" ? null : "vitals"))}
-                    aria-pressed={focusSheet === "vitals"}
-                    aria-label="Machine Vitals"
-                    title="Machine Vitals"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      focusSheet === "vitals"
-                        ? "border-[#2DD4BF] bg-[#2DD4BF]/18 text-[#2DD4BF]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <HeartPulse className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet((prev) => (prev === "vision" ? null : "vision"))}
-                    aria-pressed={focusSheet === "vision"}
-                    aria-label="Alarm Screen Vision"
-                    title="Alarm Screen Vision"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      focusSheet === "vision"
-                        ? "border-[#22D3EE] bg-[#22D3EE]/18 text-[#22D3EE]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <Eye className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet((prev) => (prev === "transcript" ? null : "transcript"))}
-                    aria-pressed={focusSheet === "transcript"}
-                    aria-label="Live Transcript & Grounding"
-                    title="Live Transcript & Grounding"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      focusSheet === "transcript"
-                        ? "border-[#A78BFA] bg-[#A78BFA]/18 text-[#A78BFA]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <MessageSquare className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet((prev) => (prev === "tools" ? null : "tools"))}
-                    aria-pressed={focusSheet === "tools"}
-                    aria-label="Tool Activity Timeline"
-                    title="Tool Activity Timeline"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      focusSheet === "tools"
-                        ? "border-[#22C55E] bg-[#22C55E]/18 text-[#22C55E]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <Package className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet((prev) => (prev === "stage" ? null : "stage"))}
-                    aria-pressed={focusSheet === "stage"}
-                    aria-label="Diagnostic Workflow Stage"
-                    title="Diagnostic Workflow Stage"
-                    className={`hud-btn min-h-[56px] min-w-[56px] rounded-2xl border flex items-center justify-center transition-colors ${
-                      focusSheet === "stage"
-                        ? "border-[#22D3EE] bg-[#22D3EE]/18 text-[#22D3EE]"
-                        : "border-[var(--hud-border-strong)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                    }`}
-                  >
-                    <Activity className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </HoloPanel>
-
-        {/* 2. ALARM SCREEN VISION (Top Right 5 cols — Always mounted so canvas/video refs work in Call Focus) */}
-        <HoloPanel
-          as="section"
-          tone="cyan"
-          className={
-            isCallFocus
-              ? focusSheet === "vision"
-                ? `${sheetOverlayClass} space-y-3.5`
-                : "hidden"
-              : "lg:col-span-5 space-y-3.5"
-          }
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ScanLine className="w-4 h-4 text-[#22D3EE]" />
-              <h2 className="text-base font-display font-bold">Alarm Screen Vision</h2>
-            </div>
-
-            {isCallFocus && focusSheet === "vision" && (
-              <button
-                type="button"
-                onClick={() => setFocusSheet(null)}
-                aria-label="Close"
-                className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            )}
-          </div>
-
-          {/* Even 2x2 Segmented Control: HMI Sim / Live Camera / Take photo / Upload */}
-          <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]">
-            <button
-              type="button"
-              onClick={() => {
-                stopCamera();
-                setVisionMode("simulator");
-              }}
-              className={`hud-btn min-h-[56px] px-3 py-2 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors ${
-                visionMode === "simulator"
-                  ? "bg-[#22D3EE] text-[#07090D] font-bold shadow-[0_0_14px_rgba(34,211,238,0.3)]"
-                  : "text-[var(--hud-text-muted)] hover:text-[var(--hud-text)] hover:bg-white/5"
-              }`}
-            >
-              <ScanLine className="w-4 h-4 shrink-0" />
-              <span>HMI Sim</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void startLiveCamera()}
-              className={`hud-btn min-h-[56px] px-3 py-2 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors ${
-                visionMode === "camera"
-                  ? "bg-[#22D3EE] text-[#07090D] font-bold shadow-[0_0_14px_rgba(34,211,238,0.3)]"
-                  : "text-[var(--hud-text-muted)] hover:text-[var(--hud-text)] hover:bg-white/5"
-              }`}
-            >
-              <Video className="w-4 h-4 shrink-0" />
-              <span>Live Camera</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => takePhotoInputRef.current?.click()}
-              className={`hud-btn min-h-[56px] px-3 py-2 text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors ${
-                visionMode === "photo"
-                  ? "bg-[#22D3EE] text-[#07090D] font-bold shadow-[0_0_14px_rgba(34,211,238,0.3)]"
-                  : "text-[var(--hud-text-muted)] hover:text-[var(--hud-text)] hover:bg-white/5"
-              }`}
-            >
-              <Camera className="w-4 h-4 shrink-0" />
-              <span lang={activeLangMeta.htmlLang}>{ui.takePhoto}</span>
-            </button>
-            <button
-              type="button"
-              disabled={analyzingDoc}
-              onClick={() => uploadPhotoInputRef.current?.click()}
-              className="hud-btn min-h-[56px] px-3 py-2 text-xs font-semibold rounded-xl text-[var(--hud-text-muted)] hover:text-[var(--hud-text)] hover:bg-white/5 inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
-            >
-              <ImagePlus className="w-4 h-4 shrink-0" />
-              <span lang={activeLangMeta.htmlLang}>
-                {analyzingDoc ? "Analysing…" : ui.uploadLabel}
-              </span>
-            </button>
-          </div>
-
-          {visionMode === "simulator" && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {(Object.keys(ALARM_PRESETS) as AlarmPresetKey[]).map((key) => {
-                const active = selectedPreset === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSelectedPreset(key)}
-                    className={`hud-btn min-h-[56px] px-3 py-2 text-xs font-mono rounded-xl border transition-all text-center ${
-                      active
-                        ? "border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE] shadow-[0_0_14px_rgba(34,211,238,0.28)] font-semibold"
-                        : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-muted)]"
-                    }`}
-                  >
-                    {ALARM_PRESETS[key].machine} · {ALARM_PRESETS[key].alarm}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {visionMode === "camera" && cameraActive && (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-mono text-[var(--hud-text-muted)]">
-                Live camera ready · snapshot or 10s stream
-              </span>
-              <button
-                type="button"
-                onClick={toggleContinuousCamera}
-                className={`hud-btn min-h-[56px] px-3.5 py-2 rounded-xl border font-mono text-xs inline-flex items-center gap-1.5 ${
-                  continuousCam
-                    ? "border-[#EF4444] bg-[#EF4444]/15 text-[#EF4444]"
-                    : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                }`}
-              >
-                <Radio className="w-4 h-4" />
-                <span>{continuousCam ? "Stop 1fps stream" : "Stream 1fps (10s)"}</span>
-              </button>
-            </div>
-          )}
-
-          {/* Scanner Viewport (also accepts desktop drag-and-drop image) */}
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOverVision(true);
-            }}
-            onDragLeave={() => setDragOverVision(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOverVision(false);
-              const file = e.dataTransfer.files?.[0];
-              if (file) void processUploadedFile(file);
-            }}
-            className={`relative rounded-2xl overflow-hidden bg-[#05080F] border transition-colors ${
-              dragOverVision ? "border-[#22D3EE] ring-2 ring-[#22D3EE]/40" : "border-[var(--hud-border)]"
-            }`}
-          >
-            {visionMode === "photo" && photoPreviewUrl ? (
-              <div className="aspect-video flex items-center justify-center bg-black relative">
-                <img
-                  src={photoPreviewUrl}
-                  alt="Uploaded machine alarm preview"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-            ) : visionMode === "simulator" ? (
-              <canvas ref={simCanvasRef} width={640} height={240} className="w-full block" />
-            ) : (
-              <div className="aspect-video flex items-center justify-center">
-                <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                {!cameraActive && (
-                  <span className="text-xs font-mono text-slate-400">Starting camera…</span>
-                )}
-              </div>
-            )}
-
-            {/* Scanner Corner Brackets */}
-            <span
-              className={`absolute top-2.5 left-2.5 w-4 h-4 border-t-2 border-l-2 transition-colors pointer-events-none ${
-                frameSentFlash ? "border-[#22D3EE] scale-110" : "border-[#22D3EE]/60"
-              }`}
-            />
-            <span
-              className={`absolute top-2.5 right-2.5 w-4 h-4 border-t-2 border-r-2 transition-colors pointer-events-none ${
-                frameSentFlash ? "border-[#22D3EE] scale-110" : "border-[#22D3EE]/60"
-              }`}
-            />
-            <span
-              className={`absolute bottom-2.5 left-2.5 w-4 h-4 border-b-2 border-l-2 transition-colors pointer-events-none ${
-                frameSentFlash ? "border-[#22D3EE] scale-110" : "border-[#22D3EE]/60"
-              }`}
-            />
-            <span
-              className={`absolute bottom-2.5 right-2.5 w-4 h-4 border-b-2 border-r-2 transition-colors pointer-events-none ${
-                frameSentFlash ? "border-[#22D3EE] scale-110" : "border-[#22D3EE]/60"
-              }`}
-            />
-
-            {/* Moving Horizontal Scanline */}
-            <div className="scanline-beam" />
-
-            <div className="absolute top-3 right-4 px-2 py-0.5 rounded bg-black/70 border border-[#22D3EE]/40 text-[10px] font-mono text-[#22D3EE]">
-              {frameSentFlash
-                ? "Photo sent · 1024px · JPEG"
-                : dragOverVision
-                ? "DROP IMAGE HERE"
-                : visionMode === "photo"
-                ? "PHOTO READY"
-                : "SCANNING · DROP/PASTE"}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={sendAlarmFrame}
-            className="hud-btn w-full min-h-[56px] px-4 py-3 rounded-xl bg-[#22D3EE] hover:bg-cyan-300 text-[#07090D] text-sm font-bold flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(34,211,238,0.28)]"
-          >
-            {visionMode === "photo" ? (
-              <ImageIcon className="w-4 h-4" />
-            ) : (
-              <Camera className="w-4 h-4" />
-            )}
-            <span lang={activeLangMeta.htmlLang}>
-              {frameSentFlash
-                ? "Sent · 1024px · JPEG"
-                : visionMode === "photo"
-                ? "Resend photo to agent"
-                : ui.sendAlarmFrame}
-            </span>
-          </button>
-        </HoloPanel>
-
-        {/* 3. LOWER LEFT STACK (5 cols): Machine Vitals + Diagnostic Workflow Stage + Parts/Machine Cards + Live Metrics */}
-        <div className={isCallFocus ? "contents" : "lg:col-span-5 space-y-5"}>
-          {/* 3A. MACHINE VITALS MONITOR */}
-          <div
-            className={
-              isCallFocus
-                ? focusSheet === "vitals"
-                  ? `${sheetOverlayClass} space-y-3`
-                  : "hidden"
-                : ""
-            }
-          >
-            {isCallFocus && focusSheet === "vitals" && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setFocusSheet(null)}
-                  aria-label="Close"
-                  className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-            <MachineVitalsCard
-              machineId={activeMachine}
-              machineName={activeMachineMeta.name}
-              bay={activeMachineMeta.bay}
-              triage={triageLevel}
-              alarmLabel={resolvedAlarm ? `ALARM ${resolvedAlarm}` : null}
-              sourceLabel={vitalsSourceLabel}
-              vitals={machineVitals}
-            />
-          </div>
-
-          {/* 3B. DIAGNOSTIC WORKFLOW STAGE */}
-          <HoloPanel
-            as="section"
-            tone="cyan"
-            className={
-              isCallFocus
-                ? focusSheet === "stage"
-                  ? `${sheetOverlayClass} space-y-3.5`
-                  : "hidden"
-                : "space-y-3.5"
-            }
-          >
-            {isCallFocus && focusSheet === "stage" && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setFocusSheet(null)}
-                  aria-label="Close"
-                  className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono uppercase tracking-[0.14em] text-[#22D3EE]">
-                Diagnostic Workflow Stage
-              </span>
-              {escalatedOverlay && (
-                <span className="px-2.5 py-1 rounded-full bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#EF4444] text-[11px] font-mono font-bold">
-                  ESCALATE OVERLAY
-                </span>
-              )}
-            </div>
-
-            {/* Glowing Horizontal Rail */}
-            <div className="relative pt-1 pb-2">
-              <div className="absolute left-6 right-6 top-5 h-[2px] bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#22C55E] via-[#22D3EE] to-[#A78BFA] transition-all duration-500"
-                  style={{ width: `${(activeStageIdx / (stages.length - 1)) * 100}%` }}
-                />
-              </div>
-
-              <div className="relative grid grid-cols-4 gap-1">
-                {stages.map((st, idx) => {
-                  const isDone = idx < activeStageIdx;
-                  const isCurrent = idx === activeStageIdx;
-                  const nodeLocked = !lotoConfirmed && (st === "FIX" || st === "CLOSEOUT");
-                  return (
-                    <div key={st} className="flex flex-col items-center text-center">
-                      <div className="relative">
-                        <div
-                          className={`w-8 h-8 rounded-full border-2 flex items-center justify-center text-xs font-mono font-bold transition-all ${
-                            isDone
-                              ? "bg-[#22C55E] border-[#22C55E] text-[#07090D]"
-                              : isCurrent
-                              ? "bg-[#0D1117] border-[#22D3EE] text-[#22D3EE] shadow-[0_0_16px_rgba(34,211,238,0.55)]"
-                              : "bg-[var(--hud-bg-elevated)] border-[var(--hud-border-strong)] text-[var(--hud-text-muted)]"
-                          }`}
-                        >
-                          {isDone ? (
-                            <Check className="w-4 h-4 stroke-[2.5]" />
-                          ) : nodeLocked ? (
-                            <Lock className="w-3.5 h-3.5 text-[#F59E0B]" />
-                          ) : (
-                            idx + 1
-                          )}
-                        </div>
-                        {isCurrent && !escalatedOverlay && (
-                          <span className="absolute -inset-1 rounded-full border border-[#22D3EE]/60 animate-ping pointer-events-none" />
-                        )}
-                        {isCurrent && escalatedOverlay && (
-                          <span className="absolute -top-1.5 -right-2 px-1 py-0.2 rounded bg-[#EF4444] text-white text-[9px] font-mono font-bold">
-                            ESC
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`mt-1.5 text-[10px] sm:text-[11px] font-mono tracking-tight ${
-                          isCurrent
-                            ? "text-[#22D3EE] font-bold"
-                            : isDone
-                            ? "text-[#22C55E]"
-                            : "text-[var(--hud-text-muted)]"
-                        }`}
-                      >
-                        {st}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Glove-friendly manual stage selector buttons (even 2x2 grid, >= 56px) */}
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--hud-border)]">
-              {stages.map((st) => {
-                const stageLocked =
-                  !lotoConfirmed && (st === "FIX" || st === "CLOSEOUT" || st === "DEBRIEF");
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    disabled={stageLocked}
-                    title={
-                      stageLocked
-                        ? "Complete LOTO first (E-stop, isolator OFF, lock & tag)"
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (stageLocked) return;
-                      setStage(st);
-                      setEscalatedOverlay(false);
-                      if (wsRef.current?.readyState === WebSocket.OPEN) {
-                        wsRef.current.send(JSON.stringify({ type: "stage_request", stage: st }));
-                      }
-                    }}
-                    className={`hud-btn min-h-[56px] px-3 py-2 rounded-xl text-xs font-mono border transition-colors inline-flex items-center justify-center gap-1.5 ${
-                      stageLocked
-                        ? "opacity-50 cursor-not-allowed border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] text-[var(--hud-text-muted)]"
-                        : stage === st
-                        ? "border-[#22D3EE]/70 bg-[#22D3EE]/15 text-[#22D3EE] font-semibold"
-                        : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                    }`}
-                  >
-                    {stageLocked && <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />}
-                    <span>{st}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </HoloPanel>
-
-          {/* 3C. PARTS & MACHINE / WORK ORDER CARDS */}
-          {!isCallFocus && (
-            <HoloFloatingCards
-              activeMachine={activeMachine}
-              lotoConfirmed={lotoConfirmed}
-              lotoConfirmedLabel={ui.lotoConfirmedBanner}
-              lotoLockedLabel={ui.lotoLockedBanner}
-              partsLabel={ui.readbackParts}
-              machineLabel={ui.readbackMachine}
-              priorityLabel={ui.readbackPriority}
-              readbackCard={readbackCard}
-              latestPartEvent={latestPartEvent}
-              matchedPart={matchedPart}
-              latestWoEvent={latestWoEvent}
-            />
-          )}
-
-          {/* 3D. LIVE METRICS STRIP */}
-          {!isCallFocus && (
-            <section className="grid grid-cols-2 gap-3.5">
-              <HoloStat
-                compact
-                label="REPLY LATENCY"
-                value={
-                  <span className={latencyColor}>
-                    {lastLatencyMs !== null ? `${lastLatencyMs} ms` : "—"}
-                  </span>
-                }
-                sublabel={`p50 ${p50LatencyMs !== null ? `${p50LatencyMs} ms` : "—"}`}
-                badge={<SparklineSvg values={latencyHistory} color={sparkStroke} />}
-                tone="cyan"
-              />
-
-              <HoloStat
-                compact
-                label="COST THIS CALL"
-                value={`₹${tokens ? tokens.costInr.toFixed(2) : "0.00"}`}
-                sublabel={tokens ? `${tokens.totalTokens} tok` : "0 tok"}
-                tone="cyan"
-              />
-
-              <HoloStat
-                compact
-                label="ACTIVE STAGE"
-                value={
-                  <span className="text-base">
-                    {stage}
-                    {escalatedOverlay ? " · ESC" : ""}
-                  </span>
-                }
-                sublabel={`Machine ${activeMachine}`}
-                tone="neutral"
-              />
-
-              <HoloStat
-                compact
-                label="LOTO GATE"
-                value={
-                  <span className="text-base">
-                    {lotoConfirmed ? "CONFIRMED" : "LOCKED"}
-                  </span>
-                }
-                sublabel={activeMachine}
-                tone={lotoConfirmed ? "emerald" : "amber"}
-              />
-            </section>
-          )}
-        </div>
-
-        {/* 4. LOWER RIGHT STACK (7 cols): Live Transcript & Grounding + Tool Activity Timeline */}
-        <div className={isCallFocus ? "contents" : "lg:col-span-7 space-y-5"}>
-          {/* 4A. LIVE TRANSCRIPT + GROUNDING + DOCKED INPUT */}
-          <HoloPanel
-            as="section"
-            tone="cyan"
-            className={
-              isCallFocus
-                ? focusSheet === "transcript"
-                  ? `${sheetOverlayClass} flex flex-col gap-3.5`
-                  : "hidden"
-                : "flex flex-col gap-3.5"
-            }
-          >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h2 className="text-base font-display font-bold">Live Transcript & Grounding</h2>
-              {isCallFocus && focusSheet === "transcript" && (
-                <button
-                  type="button"
-                  onClick={() => setFocusSheet(null)}
-                  aria-label="Close"
-                  className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              )}
+      {/* MAIN VIDEO CALL STAGE: Pre-Call (WhatsApp style) vs Active Call */}
+      <div
+        className={`grid grid-cols-1 gap-4 items-start ${
+          hasCards ? "lg:grid-cols-12" : "max-w-2xl mx-auto"
+        }`}
+      >
+        {/* Portrait Avatar Stage + Draggable Camera PiP + Live Captions + Pre-Call Green Button */}
+        <div className={hasCards ? "lg:col-span-7 space-y-3" : "space-y-3"}>
+          <div className="relative rounded-[30px] border border-[var(--calm-border-strong)] bg-[var(--calm-surface)] p-4 sm:p-6 flex flex-col items-center justify-center gap-4 overflow-hidden">
+            {/* Compact top latency chip + language detection chip */}
+            <div className="w-full flex items-center justify-between gap-2 z-10">
               <div className="flex items-center gap-2 flex-wrap">
-                {rxReport && (
+                {lastLatencyMs !== null && (
                   <button
                     type="button"
-                    onClick={() => setRxOpen(true)}
-                    className="min-h-[56px] px-3.5 py-2 rounded-full bg-[#2DD4BF]/18 border border-[#2DD4BF]/55 text-[var(--vital-teal)] text-xs font-mono font-semibold inline-flex items-center gap-1.5"
+                    onClick={() => setFocusSheet("settings")}
+                    className={`px-2.5 py-1 rounded-full border font-mono text-xs font-extrabold tabular-nums ${latencyBadgeTone}`}
                   >
-                    <Stethoscope className="w-4 h-4" />
-                    <span>Diagnosis Report (Rx)</span>
+                    {(lastLatencyMs / 1000).toFixed(2)}s
                   </button>
                 )}
-                {citations.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void openCitationDrawer(citations[0])}
-                    className="min-h-[56px] px-3.5 py-2 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/45 text-[#22D3EE] text-xs font-mono inline-flex items-center gap-1.5"
-                  >
-                    <BookOpen className="w-4 h-4" />
-                    <span>
-                      {citations[0].doc_id} · p.{citations[0].page}
-                    </span>
-                  </button>
+                {language === "auto" && detectedAutoLang && (
+                  <Pill tone="accent" mono>
+                    {ui.detectedPrefix}: {getLanguageMeta(detectedAutoLang).englishName}
+                  </Pill>
+                )}
+                {activeLangMeta.tier === "beta" && activeLangMeta.betaWarning && (
+                  <Pill tone="caution" mono>
+                    {activeLangMeta.betaWarning}
+                  </Pill>
                 )}
               </div>
-            </div>
-
-            {/* Scrolling Conversation Feed */}
-            <div
-              ref={transcriptContainerRef}
-              aria-live="polite"
-              className="h-[340px] sm:h-[400px] overflow-y-auto thin-scrollbar space-y-3 pr-1"
-            >
-              {transcript.length === 0 && !partialUser && !partialAgent ? (
-                <div className="h-full flex flex-col items-center justify-center text-center px-4">
-                  <svg viewBox="0 0 180 72" className="w-40 h-16 mb-3 opacity-80" aria-hidden="true">
-                    <path
-                      d="M12 36h26l8-18 10 36 10-24 6 6h22"
-                      fill="none"
-                      stroke="#22D3EE"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <rect
-                      x="110"
-                      y="18"
-                      width="56"
-                      height="36"
-                      rx="8"
-                      fill="none"
-                      stroke="#A78BFA"
-                      strokeWidth="1.75"
-                      strokeDasharray="4 3"
-                    />
-                    <line x1="120" y1="31" x2="154" y2="31" stroke="#A78BFA" strokeWidth="2" strokeLinecap="round" />
-                    <line x1="120" y1="41" x2="144" y2="41" stroke="#22D3EE" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
-                  <p lang={activeLangMeta.htmlLang} className="text-sm font-semibold">{ui.readyFloor}</p>
-                  <p lang={activeLangMeta.htmlLang} className="text-xs text-[var(--hud-text-muted)] mt-1 max-w-xs">
-                    &quot;{ui.quickChips[0]}&quot;
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {transcript.map((entry) => {
-                    if (entry.role === "system") {
-                      const isAmber = entry.variant === "amber";
-                      return (
-                        <div key={entry.id} className="flex justify-center">
-                          <span
-                            className={`px-3 py-1 rounded-full border text-[11px] font-mono inline-flex items-center gap-1.5 ${
-                              isAmber
-                                ? "border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#F59E0B] font-semibold"
-                                : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-secondary)]"
-                            }`}
-                          >
-                            {entry.icon === "shield" && <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
-                            <span>{entry.text}</span>
-                          </span>
-                        </div>
-                      );
-                    }
-
-                    const isUser = entry.role === "user";
-                    return (
-                      <div
-                        key={entry.id}
-                        className={`flex ${isUser ? "justify-end" : "justify-start gap-2.5"}`}
-                      >
-                        {!isUser && (
-                          <div
-                            className="w-7 h-7 rounded-full shrink-0 mt-1 border border-[#22D3EE]/60 bg-[#22D3EE]/15 flex items-center justify-center"
-                            aria-hidden="true"
-                          >
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#22D3EE]" />
-                          </div>
-                        )}
-                        <div
-                          className={`max-w-[88%] rounded-2xl border px-3.5 py-2.5 text-[15px] leading-relaxed ${
-                            isUser
-                              ? "border-[#A78BFA]/45 bg-[#A78BFA]/12 rounded-tr-sm"
-                              : "border-[#22D3EE]/40 bg-[#22D3EE]/10 rounded-tl-sm"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-3 text-[11px] font-mono text-[var(--hud-text-muted)] mb-1">
-                            <span className={isUser ? "text-[#A78BFA]" : "text-[#22D3EE]"}>
-                              {isUser ? "Technician" : "Machine Doctor"}
-                            </span>
-                            <span>{entry.timestamp}</span>
-                          </div>
-                          <p lang={getLanguageMeta(entry.lang || effectiveLang).htmlLang} className="whitespace-pre-wrap flex items-center gap-1.5">
-                            {entry.icon === "camera" && <Camera className="w-3.5 h-3.5 shrink-0 text-[#A78BFA]" />}
-                            {entry.icon === "doc" && <FileText className="w-3.5 h-3.5 shrink-0 text-[#22D3EE]" />}
-                            <span>{entry.text}</span>
-                          </p>
-                          {entry.imageUrl && (
-                            <img
-                              src={entry.imageUrl}
-                              alt="Machine photo sent to Machine Doctor"
-                              className="mt-2 rounded-xl max-h-36 w-auto border border-white/15 object-cover"
-                            />
-                          )}
-
-                          {entry.citations && entry.citations.length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
-                              {entry.citations.map((c, idx) => (
-                                <button
-                                  key={`${c.doc_id}-${c.page}-${idx}`}
-                                  type="button"
-                                  onClick={() => void openCitationDrawer(c)}
-                                  className="min-h-[56px] px-3.5 py-2 rounded-full bg-[#22D3EE]/15 hover:bg-[#22D3EE]/25 border border-[#22D3EE]/45 text-xs font-mono text-[#22D3EE] transition-colors inline-flex items-center gap-1.5"
-                                >
-                                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{c.doc_id} · p.{c.page}</span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {partialUser && (
-                    <div className="flex justify-end">
-                      <div
-                        lang={getLanguageMeta(detectUnicodeLanguage(partialUser) || effectiveLang).htmlLang}
-                        className="max-w-[85%] rounded-2xl border border-dashed border-[#A78BFA]/55 bg-[#A78BFA]/10 px-3.5 py-2.5 text-sm"
-                      >
-                        <span className="text-[11px] font-mono text-[#A78BFA] block mb-0.5">
-                          Technician (live…)
-                        </span>
-                        {partialUser}
-                        <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#A78BFA] animate-pulse align-middle" />
-                      </div>
-                    </div>
-                  )}
-
-                  {partialAgent && (
-                    <div className="flex justify-start gap-2.5">
-                      <div className="w-7 h-7 rounded-full shrink-0 mt-1 border border-[#22D3EE]/60 bg-[#22D3EE]/15 flex items-center justify-center">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#22D3EE] animate-pulse" />
-                      </div>
-                      <div
-                        lang={getLanguageMeta(detectUnicodeLanguage(partialAgent) || effectiveLang).htmlLang}
-                        className="max-w-[85%] rounded-2xl border border-dashed border-[#22D3EE]/55 bg-[#22D3EE]/10 px-3.5 py-2.5 text-sm"
-                      >
-                        <span className="text-[11px] font-mono text-[#22D3EE] block mb-0.5">
-                          Machine Doctor (speaking…)
-                        </span>
-                        {partialAgent}
-                        <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#22D3EE] animate-pulse align-middle" />
-                      </div>
-                    </div>
-                  )}
-                </>
+              {bargeInMs !== null && (
+                <Pill tone="accent" mono>
+                  ⚡ {bargeInMs}ms
+                </Pill>
               )}
             </div>
-          </HoloPanel>
 
-          {/* 4B. TOOL ACTIVITY TIMELINE */}
-          <HoloPanel
-            as="section"
-            tone="cyan"
-            className={
-              isCallFocus
-                ? focusSheet === "tools"
-                  ? `${sheetOverlayClass} space-y-3`
-                  : "hidden"
-                : "space-y-3"
-            }
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-display font-bold">Tool Activity Timeline</h2>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-[var(--hud-text-muted)]">
-                  {recentTools.length} calls
-                </span>
-                {isCallFocus && focusSheet === "tools" && (
-                  <button
-                    type="button"
-                    onClick={() => setFocusSheet(null)}
-                    aria-label="Close"
-                    className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                )}
+            {/* Draggable Camera Picture-in-Picture during call */}
+            {cameraActive && camStreamState && (
+              <CameraPiP
+                stream={camStreamState}
+                continuousCam={continuousCam}
+                onToggleContinuous={toggleContinuousCamera}
+                onSnapPhoto={sendAlarmFrame}
+                onCloseCamera={stopCamera}
+              />
+            )}
+
+            {/* Human SVG Machine Doctor Avatar */}
+            <DoctorAvatar
+              state={avatarState}
+              lookDirection={avatarLookDirection}
+              micLevelRef={micLevelRef}
+              playerRef={playerRef}
+              size={isCallFocus ? "call" : "hero"}
+            />
+
+            {/* Pre-Call HUGE GREEN WhatsApp-style Call Button */}
+            {!isCallFocus && (
+              <button
+                type="button"
+                onClick={() => void startSession()}
+                aria-label={ui.startCall}
+                className="calm-btn relative min-h-[84px] min-w-[200px] px-8 rounded-full bg-[#22C55E] hover:bg-[#16A34A] text-[#052E16] font-extrabold text-lg flex items-center justify-center gap-3 shadow-2xl shadow-[#22C55E]/40"
+              >
+                <span
+                  className="absolute inset-0 rounded-full border-4 border-[#22C55E]/60 animate-ping pointer-events-none"
+                  aria-hidden="true"
+                />
+                <Phone className="w-8 h-8 fill-current" strokeWidth={2.2} />
+                <span lang={activeLangMeta.htmlLang}>{ui.startCall}</span>
+              </button>
+            )}
+
+            {/* Live 2-Line Captions under Avatar (auto-fade after 6s) */}
+            <CallCaptions
+              userLine={captionUserLine}
+              agentLine={captionAgentLine}
+              userHtmlLang={getLanguageMeta(captionUserLang).htmlLang}
+              agentHtmlLang={getLanguageMeta(captionAgentLang).htmlLang}
+              activityTick={captionActivityTick}
+              transcriptCount={transcript.length}
+              onOpenTranscript={() => setFocusSheet("transcript")}
+            />
+          </div>
+
+          {/* Bottom Dock: Big Red End-Call + >=64px Pictogram Controls + Always-Reachable Text Bar */}
+          <CallBottomDock
+            inCall={connected}
+            connecting={connecting}
+            micMuted={micMuted}
+            cameraActive={cameraActive}
+            analyzingDoc={analyzingDoc}
+            keyboardOpen={keyboardOpen}
+            textOnlyMode={textOnlyMode}
+            textInput={textInput}
+            textInputRef={textInputRef}
+            htmlLang={activeLangMeta.htmlLang}
+            ui={ui}
+            lastLatencyMs={lastLatencyMs}
+            onTextInputChange={setTextInput}
+            onSendText={sendTextUtterance}
+            onEndCall={() => stopSession(true)}
+            onToggleMicMute={toggleMicMute}
+            onToggleCamera={() => setFocusSheet("vision")}
+            onTakePhoto={() => takePhotoInputRef.current?.click()}
+            onOpenVideoSheet={() => setFocusSheet("video")}
+            onUploadFile={() => uploadPhotoInputRef.current?.click()}
+            onToggleKeyboard={() => {
+              setKeyboardOpen((prev) => {
+                const next = !prev;
+                if (next) {
+                  window.setTimeout(() => textInputRef.current?.focus(), 60);
+                }
+                return next;
+              });
+            }}
+            onOpenSettings={() => setFocusSheet("settings")}
+          />
+        </div>
+
+        {/* Slide-In Picture Cards beside (desktop) / under (mobile) the Avatar */}
+        {hasCards && (
+          <div className="lg:col-span-5">
+            <PictureCards
+              readbackCard={readbackCard}
+              citations={citations}
+              matchedPart={matchedPart}
+              latestPartEvent={latestPartEvent}
+              escalatedOverlay={escalatedOverlay}
+              activeMachine={activeMachine}
+              copiedId={copiedId}
+              rxReport={rxReport}
+              latestMedia={latestMedia}
+              onOpenCitation={(c) => void openCitationDrawer(c)}
+              onConfirmYes={() => sendTextUtterance("Yes")}
+              onConfirmChange={() => {
+                setKeyboardOpen(true);
+                window.setTimeout(() => textInputRef.current?.focus(), 60);
+              }}
+              onCopyWorkOrderId={copyWorkOrderId}
+              onOpenRx={() => setRxOpen(true)}
+              onDismissReadback={() => setReadbackCard(null)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Alarm Vision / Camera / HMI Simulator Sheet (keepMounted preserves simCanvasRef & videoRef) */}
+      <VisionSheet
+        open={focusSheet === "vision"}
+        onClose={() => setFocusSheet(null)}
+        visionMode={visionMode}
+        selectedPreset={selectedPreset}
+        presets={ALARM_PRESETS}
+        cameraActive={cameraActive}
+        continuousCam={continuousCam}
+        photoPreviewUrl={photoPreviewUrl}
+        analyzingDoc={analyzingDoc}
+        frameSentFlash={frameSentFlash}
+        dragOverVision={dragOverVision}
+        simCanvasRef={simCanvasRef}
+        videoRef={videoRef}
+        ui={ui}
+        htmlLang={activeLangMeta.htmlLang}
+        onSelectSim={() => {
+          stopCamera();
+          setVisionMode("simulator");
+        }}
+        onStartCamera={() => void startLiveCamera()}
+        onTakePhoto={() => takePhotoInputRef.current?.click()}
+        onUploadFile={() => uploadPhotoInputRef.current?.click()}
+        onSelectPreset={setSelectedPreset}
+        onToggleContinuousCamera={toggleContinuousCamera}
+        onSendAlarmFrame={sendAlarmFrame}
+        onDragOverChange={setDragOverVision}
+        onDropFile={(file) => void processUploadedFile(file)}
+      />
+
+      {/* Video Record (30s) & Upload (50MB) Sheet */}
+      <VideoCaptureSheet
+        open={focusSheet === "video"}
+        onClose={() => setFocusSheet(null)}
+        activeMachine={activeMachine}
+        onAnalyzed={handleMediaAnalyzed}
+        onError={(msg) =>
+          onToast({ tone: "error", title: "Video error", detail: msg })
+        }
+      />
+
+      {/* Settings & Vitals Sheet (Latency chip, RNNoise, Factory-noise, Machine Vitals) */}
+      <SettingsSheet
+        open={focusSheet === "settings"}
+        onClose={() => setFocusSheet(null)}
+        lastLatencyMs={lastLatencyMs}
+        p50LatencyMs={p50LatencyMs}
+        rnnoiseOn={rnnoiseOn}
+        rnnoiseReady={rnnoiseReady}
+        noiseOn={noiseOn}
+        onToggleRnnoise={toggleRnnoise}
+        onToggleNoise={toggleNoiseBed}
+        machineId={activeMachine}
+        machineName={activeMachineMeta.name}
+        bay={activeMachineMeta.bay}
+        triage={triageLevel}
+        alarmLabel={resolvedAlarm ? `ALARM ${resolvedAlarm}` : null}
+        sourceLabel={vitalsSourceLabel}
+        vitals={machineVitals}
+        tokens={tokens}
+        rxReport={rxReport}
+        onOpenRx={() => setRxOpen(true)}
+      />
+
+      {/* Transcript History Sheet */}
+      <Sheet
+        open={focusSheet === "transcript"}
+        onClose={() => setFocusSheet(null)}
+        title={activeMachine}
+        subtitle={`${transcript.length}`}
+      >
+        <div ref={transcriptContainerRef} className="space-y-2.5">
+          {transcript.map((entry) => (
+            <div
+              key={entry.id}
+              className={`rounded-2xl p-3 text-sm leading-relaxed border ${
+                entry.role === "user"
+                  ? "bg-[#22D3EE]/12 border-[#22D3EE]/30 text-[var(--calm-text)] ml-6"
+                  : entry.role === "system"
+                  ? "bg-[#F59E0B]/12 border-[#F59E0B]/35 text-[var(--calm-text)] text-xs font-mono"
+                  : "bg-[var(--calm-surface-subtle)] border-[var(--calm-border)] text-[var(--calm-text)] mr-6"
+              }`}
+            >
+              {entry.imageUrl && (
+                <img
+                  src={entry.imageUrl}
+                  alt=""
+                  className="mb-2 max-h-40 rounded-xl object-contain"
+                />
+              )}
+              <p lang={getLanguageMeta(entry.lang || effectiveLang).htmlLang}>{entry.text}</p>
+              <div className="mt-1 text-[10px] font-mono text-[var(--calm-text-muted)]">
+                {entry.timestamp}
               </div>
             </div>
-
-            {recentTools.length === 0 ? (
-              <div className="py-5 text-xs text-[var(--hud-text-muted)] leading-relaxed">
-                Live calls to manuals, spare-parts stock, CMMS work orders, and debrief memory stream
-                here with latency.
-              </div>
-            ) : (
-              <div className="relative pl-5 space-y-3 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-[1px] before:bg-[var(--hud-border)]">
-                <AnimatePresence initial={false}>
-                  {recentTools.map((evt) => {
-                    const ToolIcon = evt.tool.includes("manual")
-                      ? BookOpen
-                      : evt.tool.includes("parts")
-                      ? Package
-                      : evt.tool.includes("work_order")
-                      ? ClipboardCheck
-                      : Mic;
-                    const dotColor =
-                      evt.status === "ok"
-                        ? "bg-[#22C55E]"
-                        : evt.status === "refused"
-                        ? "bg-[#EF4444]"
-                        : "bg-[#F59E0B]";
-
-                    return (
-                      <motion.div
-                        key={evt.id}
-                        initial={{ opacity: 0, y: -10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ type: "spring", stiffness: 280, damping: 24 }}
-                        className="relative rounded-xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] p-3 text-xs"
-                      >
-                        <span
-                          className={`absolute -left-[16px] top-3.5 w-2.5 h-2.5 rounded-full ${dotColor}`}
-                        />
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono font-semibold inline-flex items-center gap-1.5">
-                            <ToolIcon className="w-3.5 h-3.5 text-[#22D3EE]" />
-                            <span>{evt.tool}</span>
-                          </span>
-                          <span className="font-mono px-2 py-0.5 rounded-full bg-white/5 border border-[var(--hud-border)] tabular-nums">
-                            {evt.latency_ms} ms
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[var(--hud-text-secondary)]">{evt.summary}</p>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
-              </div>
-            )}
-          </HoloPanel>
+          ))}
         </div>
-      </div>
+      </Sheet>
 
       {/* Manual Citation Side Sheet */}
-      <AnimatePresence>
-        {citationDrawer && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end"
-            onClick={() => setCitationDrawer(null)}
-          >
-            <motion.aside
-              initial={{ x: "100%" }}
-              animate={{ x: 0 }}
-              exit={{ x: "100%" }}
-              transition={{ type: "spring", stiffness: 280, damping: 28 }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md h-full bg-[var(--hud-bg-elevated)] border-l border-[var(--hud-border-strong)] p-6 overflow-y-auto flex flex-col gap-4"
-            >
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--hud-border)]">
-                <div>
-                  <span className="text-[11px] font-mono uppercase text-[#22D3EE]">
-                    {citationDrawer.source === "debrief" ? "Technician Note" : "OEM Manual Grounding"}
-                  </span>
-                  <h3 className="text-lg font-bold font-mono">
-                    {citationDrawer.doc_id} · page {citationDrawer.page}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCitationDrawer(null)}
-                  aria-label="Close manual sheet"
-                  className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+      <Sheet
+        open={Boolean(citationDrawer)}
+        onClose={() => setCitationDrawer(null)}
+        title={citationDrawer ? `${citationDrawer.doc_id} · p.${citationDrawer.page}` : ""}
+        subtitle={citationDrawer?.source || ""}
+      >
+        {citationDrawer &&
+          (citationDrawer.loading ? (
+            <div className="space-y-2.5">
+              <div className="h-4 rounded-xl bg-[var(--calm-chip-bg)] animate-pulse" />
+              <div className="h-4 rounded-xl bg-[var(--calm-chip-bg)] animate-pulse w-5/6" />
+              <div className="h-4 rounded-xl bg-[var(--calm-chip-bg)] animate-pulse w-4/6" />
+            </div>
+          ) : (
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--calm-text-secondary)]">
+              {citationDrawer.text}
+            </pre>
+          ))}
+      </Sheet>
 
-              {citationDrawer.loading ? (
-                <div className="space-y-2">
-                  <div className="h-4 rounded hud-skeleton" />
-                  <div className="h-4 rounded hud-skeleton w-5/6" />
-                  <div className="h-4 rounded hud-skeleton w-4/6" />
-                </div>
-              ) : (
-                <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--hud-text-secondary)]">
-                  {citationDrawer.text}
-                </pre>
-              )}
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Printable Diagnosis Report ("Rx") Modal (D4) */}
+      {/* Printable Diagnosis Report ("Rx") Modal */}
       <DiagnosisReportModal
         open={rxOpen}
         report={rxReport}

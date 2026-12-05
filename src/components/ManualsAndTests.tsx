@@ -18,16 +18,8 @@ import {
   UploadCloud,
   XCircle,
 } from "lucide-react";
-import {
-  AdminUnlockControl,
-  HoloButton,
-  HoloChip,
-  HoloPanel,
-  HoloStat,
-  SectionHeader,
-  TabStage,
-  useAdminSession,
-} from "./ui";
+import { AdminUnlockControl, useAdminSession } from "./ui/AdminUnlockControl";
+import { Pill, PrimaryButton, SectionTitle, StatTile, Surface } from "./calm";
 
 interface RagHit {
   doc_id: string;
@@ -107,7 +99,7 @@ function highlightQueryTerms(text: string, query: string): React.ReactNode {
   const parts = text.split(regex);
   return parts.map((part, i) =>
     regex.test(part) ? (
-      <mark key={i} className="px-1 rounded bg-[#22D3EE]/25 text-[#22D3EE] font-semibold">
+      <mark key={i} className="px-1 rounded bg-[#22D3EE]/22 text-[#22D3EE] font-semibold">
         {part}
       </mark>
     ) : (
@@ -260,7 +252,7 @@ export const ManualsAndTests: React.FC = () => {
         window.setTimeout(() => {
           setRevealedCount(i);
           if (i === data.checks.length) setTesting(false);
-        }, i * 150);
+        }, i * 140);
       }
     } catch {
       setTesting(false);
@@ -270,21 +262,21 @@ export const ManualsAndTests: React.FC = () => {
   const passedCount = selfTest ? selfTest.checks.filter((c) => c.pass).length : 0;
 
   return (
-    <TabStage className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
       {/* Header */}
-      <SectionHeader
+      <SectionTitle
         as="h1"
-        eyebrow="RAG GROUNDING & GUARD VERIFICATION"
-        eyebrowIcon={<BookOpen className="w-3.5 h-3.5 shrink-0" />}
+        eyebrow="RAG Grounding & Guard Verification"
+        eyebrowIcon={<BookOpen className="w-3.5 h-3.5 text-[#22D3EE]" />}
         title="Knowledge Lab"
-        subtitle="Inspect indexed OEM manuals, verify semantic citations, inspect data storage durability, and run live safety guard self-tests."
+        subtitle="Browse indexed manuals, test semantic citations, inspect data durability, and run live safety guard self-tests."
         actions={<AdminUnlockControl />}
       />
 
-      {/* Knowledge Base Stats Row (4 HoloStat Tiles) */}
+      {/* Stats Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <HoloStat
-          label="Indexed Chunks"
+        <StatTile
+          label="Indexed chunks"
           value={stats?.totalChunks ?? "—"}
           sublabel={
             stats
@@ -292,63 +284,49 @@ export const ManualsAndTests: React.FC = () => {
               : "Vector index ready"
           }
           icon={<Layers className="w-3.5 h-3.5 text-[#22D3EE]" />}
-          tone="cyan"
-          edgeGlow
+          tone="accent"
         />
-        <HoloStat
+        <StatTile
           label="Manuals"
           value={stats?.manualCount ?? "—"}
           sublabel={
-            stats?.uploadedCount
-              ? `+${stats.uploadedCount} user-uploaded`
-              : "Synthetic OEM manuals"
+            stats?.uploadedCount ? `+${stats.uploadedCount} uploaded` : "Synthetic OEM manuals"
           }
-          icon={<BookOpen className="w-3.5 h-3.5 text-[#2DD4BF]" />}
-          tone="emerald"
-          edgeGlow
+          icon={<BookOpen className="w-3.5 h-3.5 text-[#22C55E]" />}
+          tone="safe"
         />
-        <HoloStat
+        <StatTile
           label="Debriefs"
           value={stats?.debriefCount ?? stats?.debriefChunks ?? "—"}
           sublabel={`${stats?.debriefChunks ?? 0} memory chunks`}
           icon={<Database className="w-3.5 h-3.5 text-[#A78BFA]" />}
-          tone="violet"
-          edgeGlow
         />
-        <HoloStat
-          label="Embedding Model"
+        <StatTile
+          label="Embedding model"
           value={<span className="text-base sm:text-lg break-all">{embedModel}</span>}
           sublabel="Cosine vector grounding"
           icon={<Cpu className="w-3.5 h-3.5 text-[#22D3EE]" />}
-          tone="cyan"
-          edgeGlow
         />
       </div>
 
-      {/* Indexed Manuals as 3D-Tilt Book Cards */}
+      {/* Calm Library Grid of Manuals */}
       <section className="space-y-3">
-        <SectionHeader
-          eyebrow="INDEXED LIBRARY"
-          eyebrowIcon={<FileText className="w-3.5 h-3.5 shrink-0" />}
+        <SectionTitle
+          eyebrow="Indexed Library"
+          eyebrowIcon={<FileText className="w-3.5 h-3.5 text-[#22D3EE]" />}
           title={`Manuals & Technical Volumes (${docs.length})`}
-          subtitle="Hover to inspect volume · click a manual to filter search by its machine"
+          subtitle="Click a manual to filter semantic search by its machine"
         />
 
         {docs.length === 0 ? (
-          <HoloPanel tone="neutral" className="text-xs font-mono text-[var(--hud-text-muted)]">
+          <Surface padding="md" className="text-xs font-mono text-[var(--calm-text-muted)]">
             Loading indexed manuals…
-          </HoloPanel>
+          </Surface>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 holo-book-scene">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {docs.map((doc) => {
               const isUploaded = doc.source === "uploaded";
               const isDebrief = doc.source === "debrief";
-              const accentBar = isUploaded
-                ? "from-[#2DD4BF] to-[#22D3EE]"
-                : isDebrief
-                ? "from-[#A78BFA] to-[#22D3EE]"
-                : "from-[#22D3EE] to-[#38BDF8]";
-
               const filterTarget =
                 doc.machine_ids.find((id) =>
                   (MACHINE_FILTERS as readonly string[]).includes(id)
@@ -358,44 +336,31 @@ export const ManualsAndTests: React.FC = () => {
                 <button
                   key={doc.doc_id}
                   type="button"
-                  onClick={() => {
-                    setMachineId(filterTarget);
-                  }}
-                  className="holo-book-card group text-left w-full min-h-[156px] rounded-2xl border border-[#22D3EE]/30 bg-[var(--hud-surface-strong)] overflow-hidden flex flex-col justify-between p-4 pl-6 shadow-[0_8px_24px_rgba(0,0,0,0.24)] cursor-pointer"
+                  onClick={() => setMachineId(filterTarget)}
+                  className="calm-surface calm-btn text-left w-full min-h-[144px] p-4 flex flex-col justify-between gap-3 hover:border-[var(--calm-border-strong)]"
                 >
-                  {/* Book spine binding on left edge */}
-                  <span
-                    aria-hidden="true"
-                    className={`absolute left-0 top-0 bottom-0 w-2.5 bg-gradient-to-b ${accentBar} opacity-85`}
-                  />
-                  {/* Subtle page-edge lines on right edge */}
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-0 top-3 bottom-3 w-[3px] border-l border-r border-white/15 opacity-55"
-                  />
-
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-bold text-[#22D3EE] truncate">
+                      <span className="text-xs font-mono font-semibold text-[#22D3EE] truncate">
                         {doc.doc_id}
                       </span>
-                      <HoloChip
-                        tone={isUploaded ? "emerald" : isDebrief ? "violet" : "cyan"}
+                      <Pill
+                        tone={isUploaded ? "caution" : isDebrief ? "violet" : "safe"}
+                        mono
                       >
                         {isUploaded ? "Uploaded" : isDebrief ? "Debrief" : "Synthetic"}
-                      </HoloChip>
+                      </Pill>
                     </div>
-
-                    <h3 className="text-sm font-display font-bold leading-snug line-clamp-2 text-[var(--hud-text)] group-hover:text-[#22D3EE] transition-colors">
+                    <h3 className="text-sm font-semibold leading-snug line-clamp-2 text-[var(--calm-text)]">
                       {doc.title}
                     </h3>
                   </div>
 
-                  <div className="pt-3 mt-3 border-t border-[var(--hud-border)] flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--hud-text-muted)]">
+                  <div className="pt-2.5 border-t border-[var(--calm-border)] flex items-center justify-between gap-2 text-xs font-mono text-[var(--calm-text-muted)]">
                     <span className="tabular-nums">
-                      {doc.pageCount} {doc.pageCount === 1 ? "page" : "pages"} · {doc.chunkCount} chunks
+                      {doc.pageCount}p · {doc.chunkCount} chunks
                     </span>
-                    <span className="text-[10px] text-[#22D3EE] truncate">
+                    <span className="text-[var(--calm-text-secondary)] truncate">
                       {doc.machine_ids.length > 0 ? doc.machine_ids.join(", ") : "Plant-wide"}
                     </span>
                   </div>
@@ -406,27 +371,26 @@ export const ManualsAndTests: React.FC = () => {
         )}
       </section>
 
-      {/* Main 12-Col Lab Grid: Semantic Search (Left 7) + Upload Dropzone & Self-Test (Right 5) */}
+      {/* Main 12-Col Grid: Semantic Search (Left 7) + Add Manual & Self-Test (Right 5) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left 7: Semantic Search & Citation Cards */}
-        <HoloPanel as="section" tone="cyan" className="lg:col-span-7 space-y-4">
-          <SectionHeader
-            eyebrow="SEMANTIC RETRIEVAL"
+        <Surface as="section" padding="md" className="lg:col-span-7 space-y-4">
+          <SectionTitle
+            eyebrow="Semantic Retrieval"
             title="Manual & Debrief Search"
             actions={
               searchStatus ? (
-                <HoloChip tone={searchStatus === "no_match" ? "amber" : "cyan"}>
+                <Pill tone={searchStatus === "no_match" ? "caution" : "accent"} mono>
                   {searchStatus} · {searchLatency} ms · {hits.length} hits
-                </HoloChip>
+                </Pill>
               ) : undefined
             }
           />
 
-          {/* Machine Filter as Segmented Control (>= 56px targets) */}
+          {/* Segmented Machine Filter */}
           <div
             role="tablist"
             aria-label="Filter manuals by machine"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]"
+            className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)]"
           >
             {MACHINE_FILTERS.map((m) => {
               const active = machineId === m;
@@ -437,21 +401,21 @@ export const ManualsAndTests: React.FC = () => {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setMachineId(m)}
-                  className={`relative min-h-[56px] px-3 py-2 rounded-xl text-xs font-mono font-semibold transition-colors whitespace-nowrap ${
+                  className={`relative min-h-[56px] px-3 py-2 rounded-xl text-xs font-mono font-medium transition-colors whitespace-nowrap ${
                     active
-                      ? "text-[#07090D]"
-                      : "text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
+                      ? "text-[var(--calm-text)]"
+                      : "text-[var(--calm-text-muted)] hover:text-[var(--calm-text)]"
                   }`}
                 >
                   {active && (
                     <motion.span
-                      layoutId="knowledge-machine-segment"
+                      layoutId="calm-knowledge-machine"
                       transition={
                         prefersReducedMotion
                           ? { duration: 0 }
-                          : { type: "spring", stiffness: 320, damping: 28 }
+                          : { type: "spring", stiffness: 360, damping: 32 }
                       }
-                      className="absolute inset-0 rounded-xl bg-[#22D3EE] shadow-[0_0_16px_rgba(34,211,238,0.35)]"
+                      className="absolute inset-0 rounded-xl bg-[var(--calm-chip-bg)] border border-[var(--calm-border-strong)]"
                     />
                   )}
                   <span className="relative z-10">{m === "ALL" ? "All Machines" : m}</span>
@@ -460,8 +424,11 @@ export const ManualsAndTests: React.FC = () => {
             })}
           </div>
 
-          {/* Search Bar */}
-          <form onSubmit={(e) => void runSearch(e)} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          {/* Search Form */}
+          <form
+            onSubmit={(e) => void runSearch(e)}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#22D3EE] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -469,34 +436,38 @@ export const ManualsAndTests: React.FC = () => {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search alarm, symptom, or Tanglish/Tamil phrase…"
-                className="w-full min-h-[56px] pl-10 pr-4 py-2 text-[15px] rounded-xl border border-[var(--hud-border-strong)] bg-[var(--hud-input-bg)] focus:border-[#22D3EE] focus:shadow-[0_0_20px_rgba(34,211,238,0.22)] transition-shadow"
+                className="w-full min-h-[56px] pl-10 pr-4 py-2 text-[15px] rounded-2xl border border-[var(--calm-border-strong)] bg-[var(--calm-input-bg)] text-[var(--calm-text)] focus:border-[#22D3EE] focus:outline-none"
               />
             </div>
-            <HoloButton type="submit" variant="primary" disabled={searching}>
-              {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+            <PrimaryButton type="submit" variant="gradient" disabled={searching}>
+              {searching ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Search className="w-4 h-4" />
+              )}
               <span>{searching ? "Searching…" : "Search"}</span>
-            </HoloButton>
+            </PrimaryButton>
           </form>
 
           {searching ? (
             <div className="space-y-3">
-              <div className="h-28 rounded-2xl hud-skeleton" />
-              <div className="h-28 rounded-2xl hud-skeleton" />
+              <div className="h-28 rounded-2xl bg-[var(--calm-chip-bg)] animate-pulse" />
+              <div className="h-28 rounded-2xl bg-[var(--calm-chip-bg)] animate-pulse" />
             </div>
           ) : searchStatus === "no_match" ? (
-            <div className="rounded-2xl border border-[#F59E0B]/60 bg-[#F59E0B]/12 p-4 flex items-start gap-3">
+            <div className="rounded-2xl border border-[#F59E0B]/50 bg-[#F59E0B]/10 p-4 flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-[#F59E0B] shrink-0 mt-0.5" />
               <div className="space-y-1 text-sm">
-                <div className="font-bold text-[#F59E0B]">No grounded match above threshold</div>
-                <p className="text-[var(--hud-text-secondary)]">
-                  The agent refuses to guess (&quot;Idhu manual la illa. Naan guess panna maatten.&quot;)
+                <div className="font-semibold text-[#F59E0B]">No grounded match above threshold</div>
+                <p className="text-[var(--calm-text-secondary)]">
+                  The agent refuses to guess (&ldquo;Idhu manual la illa. Naan guess panna maatten.&rdquo;)
                   and offers supervisor escalation.
                 </p>
               </div>
             </div>
           ) : hits.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[var(--hud-border)] p-8 text-center text-xs font-mono text-[var(--hud-text-muted)]">
-              Run a query above to inspect ranked RAG passages, doc_id + page citation chips, and cosine score bars.
+            <div className="rounded-2xl border border-dashed border-[var(--calm-border)] p-8 text-center text-xs text-[var(--calm-text-muted)]">
+              Run a query to inspect ranked RAG passages, citation pills, and cosine similarity bars.
             </div>
           ) : (
             <div className="space-y-3">
@@ -505,22 +476,24 @@ export const ManualsAndTests: React.FC = () => {
                 return (
                   <motion.div
                     key={`${h.doc_id}-${h.page}-${i}`}
-                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2, delay: i * 0.04 }}
-                    className="rounded-2xl border border-[#22D3EE]/28 bg-[var(--hud-surface-subtle)] p-4 space-y-3"
+                    transition={{ duration: 0.18, delay: i * 0.04 }}
+                    className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-4 space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <HoloChip tone="cyan">{h.doc_id}</HoloChip>
-                        <HoloChip tone="neutral">p. {h.page}</HoloChip>
-                        <HoloChip
+                        <Pill tone="accent" mono>
+                          {h.doc_id}
+                        </Pill>
+                        <Pill mono>p. {h.page}</Pill>
+                        <Pill
                           tone={
                             h.source === "debrief"
                               ? "violet"
                               : h.source === "uploaded"
-                              ? "emerald"
-                              : "cyan"
+                              ? "caution"
+                              : "safe"
                           }
                         >
                           {h.source === "debrief"
@@ -528,24 +501,21 @@ export const ManualsAndTests: React.FC = () => {
                             : h.source === "uploaded"
                             ? "User-uploaded"
                             : "OEM Manual"}
-                        </HoloChip>
+                        </Pill>
                       </div>
-                      <span className="text-xs font-mono font-bold tabular-nums text-[#22D3EE]">
-                        score {h.score.toFixed(2)} ({pct}%)
+                      <span className="text-xs font-mono font-semibold tabular-nums text-[#22D3EE]">
+                        {h.score.toFixed(2)} ({pct}%)
                       </span>
                     </div>
 
-                    {/* Similarity Score Bar */}
-                    <div className="space-y-1">
-                      <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#A78BFA] via-[#22D3EE] to-[#22C55E] transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+                    <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#22D3EE] to-[#8B5CF6]"
+                        style={{ width: `${pct}%` }}
+                      />
                     </div>
 
-                    <p className="text-sm whitespace-pre-line leading-relaxed text-[var(--hud-text-secondary)]">
+                    <p className="text-sm whitespace-pre-line leading-relaxed text-[var(--calm-text-secondary)]">
                       {highlightQueryTerms(h.text, query)}
                     </p>
                   </motion.div>
@@ -553,20 +523,17 @@ export const ManualsAndTests: React.FC = () => {
               })}
             </div>
           )}
-        </HoloPanel>
+        </Surface>
 
-        {/* Right 5: Drag-Drop Upload Zone + Sequenced Self-Test Runner */}
+        {/* Right 5: Add Manual + Self-Test */}
         <div className="lg:col-span-5 space-y-5">
-          {/* Drag-Drop Manual Upload Zone with Scanning-Line Animation */}
-          <HoloPanel as="section" tone="cyan" className="space-y-3.5">
-            <SectionHeader
-              eyebrow="MANUAL INGESTION"
-              eyebrowIcon={<FileUp className="w-3.5 h-3.5 shrink-0" />}
+          <Surface as="section" padding="md" className="space-y-3.5">
+            <SectionTitle
+              eyebrow="Manual Ingestion"
+              eyebrowIcon={<FileUp className="w-3.5 h-3.5 text-[#22D3EE]" />}
               title="Add manual"
               subtitle="Uploaded manuals are session-only and reset on redeploy"
-              actions={
-                <HoloChip tone="amber">Session-only</HoloChip>
-              }
+              actions={<Pill tone="caution">Session-only</Pill>}
             />
 
             <div
@@ -583,62 +550,52 @@ export const ManualsAndTests: React.FC = () => {
                 if (file && !uploadingManual) void handleManualUpload(file);
               }}
               title={isAdminUnlocked ? "Drop a PDF, Markdown, or TXT manual" : "Admin code required"}
-              className={`relative rounded-2xl border-2 border-dashed p-5 text-center transition-colors overflow-hidden ${
+              className={`rounded-2xl border-2 border-dashed p-5 text-center transition-colors ${
                 !isAdminUnlocked
-                  ? "border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] opacity-75"
-                  : uploadingManual
+                  ? "border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] opacity-80"
+                  : dragOverUpload || uploadingManual
                   ? "border-[#22D3EE] bg-[#22D3EE]/10"
-                  : dragOverUpload
-                  ? "border-[#22D3EE] bg-[#22D3EE]/14 shadow-[0_0_24px_rgba(34,211,238,0.2)]"
-                  : "border-[var(--hud-border-strong)] bg-[var(--hud-surface-subtle)] hover:border-[#22D3EE]/60"
+                  : "border-[var(--calm-border-strong)] bg-[var(--calm-surface-subtle)] hover:border-[#22D3EE]/55"
               }`}
             >
-              {/* Scanning-line animation while processing upload */}
-              {uploadingManual && <div className="holo-upload-scan" aria-hidden="true" />}
-
-              <div className="relative z-10 flex flex-col items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl border border-[#22D3EE]/45 bg-[#22D3EE]/12 flex items-center justify-center text-[#22D3EE]">
+              <div className="flex flex-col items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] flex items-center justify-center">
                   {!isAdminUnlocked ? (
-                    <Lock className="w-6 h-6 text-[#F59E0B]" />
+                    <Lock className="w-5 h-5 text-[#F59E0B]" />
                   ) : uploadingManual ? (
-                    <Loader2 className="w-6 h-6 animate-spin" />
+                    <Loader2 className="w-5 h-5 text-[#22D3EE] animate-spin" />
                   ) : (
-                    <UploadCloud className="w-6 h-6" />
+                    <UploadCloud className="w-5 h-5 text-[#22D3EE]" />
                   )}
                 </div>
 
                 <div className="space-y-0.5">
-                  <div className="text-sm font-semibold">
+                  <div className="text-sm font-medium text-[var(--calm-text)]">
                     {!isAdminUnlocked
                       ? "Admin unlock required to add manuals"
                       : uploadingManual
-                      ? "Scanning & embedding manual pages…"
-                      : dragOverUpload
-                      ? "Drop file to index immediately"
-                      : "Drag & drop manual file here"}
+                      ? "Indexing manual pages…"
+                      : "Drag & drop PDF, Markdown, or TXT"}
                   </div>
-                  <div className="text-xs font-mono text-[var(--hud-text-muted)]">
-                    PDF, Markdown, or TXT (max 30 pages / 15 MB) · resets on redeploy
+                  <div className="text-xs text-[var(--calm-text-muted)]">
+                    Uploaded manuals are session-only and reset on redeploy
                   </div>
                 </div>
 
-                <HoloButton
-                  variant="primary"
+                <PrimaryButton
+                  variant="gradient"
                   disabled={!isAdminUnlocked || uploadingManual}
-                  title={isAdminUnlocked ? "Choose PDF, Markdown, or TXT manual" : "Admin code required"}
                   onClick={() => manualUploadInputRef.current?.click()}
                 >
                   {!isAdminUnlocked ? (
-                    <Lock className="w-4 h-4 shrink-0" />
+                    <Lock className="w-4 h-4" />
                   ) : uploadingManual ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <FileUp className="w-4 h-4 shrink-0" />
+                    <FileUp className="w-4 h-4" />
                   )}
-                  <span>
-                    {uploadingManual ? "Indexing…" : "Add manual (PDF / MD / TXT)"}
-                  </span>
-                </HoloButton>
+                  <span>{uploadingManual ? "Indexing…" : "Add manual"}</span>
+                </PrimaryButton>
 
                 <input
                   ref={manualUploadInputRef}
@@ -656,125 +613,93 @@ export const ManualsAndTests: React.FC = () => {
 
             {uploadNotice && (
               <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs font-mono ${
+                className={`rounded-2xl border px-3.5 py-2.5 text-xs font-mono ${
                   uploadNotice.ok
-                    ? "border-[#22C55E]/55 bg-[#22C55E]/12 text-[#22C55E]"
-                    : "border-[#EF4444]/55 bg-[#EF4444]/12 text-[#EF4444]"
+                    ? "border-[#22C55E]/45 bg-[#22C55E]/10 text-[#22C55E]"
+                    : "border-[#EF4444]/45 bg-[#EF4444]/10 text-[#EF4444]"
                 }`}
               >
                 {uploadNotice.text}
               </div>
             )}
-          </HoloPanel>
+          </Surface>
 
-          {/* Sequenced Self-Test Panel */}
-          <HoloPanel as="section" tone="amber" edgeGlow className="space-y-4">
-            <SectionHeader
-              eyebrow="SYSTEM DIAGNOSTICS"
-              eyebrowIcon={<Sparkles className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />}
-              title="Automated Self-Test"
-              subtitle="Verifies CMMS seeds, RAG grounding, off-manual refusal, LOTO split intents, machine-switch relock, and verbal read-back."
+          {/* Automated Self-Test */}
+          <Surface as="section" tone="caution" padding="md" className="space-y-4">
+            <SectionTitle
+              eyebrow="System Diagnostics"
+              eyebrowIcon={<Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />}
+              title="Self-Test"
+              subtitle="Verifies CMMS seeds, RAG grounding, off-manual refusal, LOTO gates, and verbal read-back."
             />
 
-            <HoloButton
-              variant="amber"
+            <PrimaryButton
+              variant="caution"
               fullWidth
               disabled={testing}
               onClick={() => void runSelfTest()}
-              className="text-sm font-mono uppercase tracking-wider"
             >
-              {testing ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <Play className="w-4 h-4 shrink-0" />
-              )}
-              <span>{testing ? "Running Self-Test…" : "Run Self-Test"}</span>
-            </HoloButton>
+              {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              <span>{testing ? "Running self-test…" : "Run self-test"}</span>
+            </PrimaryButton>
 
             {selfTest && (
-              <div className="space-y-2.5 pt-3 border-t border-[var(--hud-border)]">
+              <div className="space-y-2.5 pt-3 border-t border-[var(--calm-border)]">
                 {selfTest.checks.map((c, idx) => {
                   const revealed = idx < revealedCount;
                   return (
-                    <motion.div
+                    <div
                       key={c.name}
-                      initial={prefersReducedMotion ? false : { opacity: 0.4, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ duration: 0.18 }}
-                      className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 transition-colors ${
+                      className={`p-3 rounded-2xl border text-xs flex items-start gap-2.5 ${
                         !revealed
-                          ? "border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] opacity-70"
+                          ? "border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] opacity-70"
                           : c.pass
-                          ? "border-[#22C55E]/55 bg-[#22C55E]/10"
-                          : "border-[#EF4444]/60 bg-[#EF4444]/10"
+                          ? "border-[#22C55E]/40 bg-[#22C55E]/10"
+                          : "border-[#EF4444]/45 bg-[#EF4444]/10"
                       }`}
                     >
                       {!revealed ? (
                         <Loader2 className="w-4 h-4 text-[#22D3EE] animate-spin shrink-0 mt-0.5" />
                       ) : c.pass ? (
-                        <motion.span
-                          initial={prefersReducedMotion ? false : { scale: 0.4 }}
-                          animate={{ scale: 1 }}
-                          transition={{ type: "spring", stiffness: 420, damping: 20 }}
-                          className="shrink-0 mt-0.5"
-                        >
-                          <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
-                        </motion.span>
+                        <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
                       ) : (
-                        <motion.span
-                          initial={prefersReducedMotion ? false : { scale: 0.4 }}
-                          animate={{ scale: 1 }}
-                          transition={{ type: "spring", stiffness: 420, damping: 20 }}
-                          className="shrink-0 mt-0.5"
-                        >
-                          <XCircle className="w-4 h-4 text-[#EF4444]" />
-                        </motion.span>
+                        <XCircle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
                       )}
                       <div className="min-w-0">
-                        <div className="font-semibold leading-snug">{c.name}</div>
-                        <div className="font-mono text-[11px] text-[var(--hud-text-muted)] mt-0.5 break-words">
+                        <div className="font-semibold text-[var(--calm-text)]">{c.name}</div>
+                        <div className="font-mono text-[11px] text-[var(--calm-text-muted)] mt-0.5 break-words">
                           {revealed ? c.detail : "Checking…"}
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 })}
 
                 {!testing && (
-                  <motion.div
-                    initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ type: "spring", stiffness: 280, damping: 22 }}
-                    className={`rounded-2xl border-2 px-4 py-3 flex items-center justify-between font-mono text-sm font-bold ${
+                  <div
+                    className={`rounded-2xl border px-4 py-3 flex items-center justify-between font-mono text-sm font-semibold ${
                       selfTest.ok
-                        ? "border-[#22C55E] bg-[#22C55E]/15 text-[#22C55E] shadow-[0_0_20px_rgba(34,197,94,0.2)]"
-                        : "border-[#EF4444] bg-[#EF4444]/15 text-[#EF4444]"
+                        ? "border-[#22C55E]/60 bg-[#22C55E]/12 text-[#22C55E]"
+                        : "border-[#EF4444]/60 bg-[#EF4444]/12 text-[#EF4444]"
                     }`}
                   >
-                    <span className="inline-flex items-center gap-2">
-                      {selfTest.ok ? (
-                        <CheckCircle2 className="w-4 h-4" />
-                      ) : (
-                        <XCircle className="w-4 h-4" />
-                      )}
-                      <span>Self-Test Result</span>
-                    </span>
-                    <HoloChip tone={selfTest.ok ? "emerald" : "red"}>
+                    <span>Self-Test Result</span>
+                    <Pill tone={selfTest.ok ? "safe" : "danger"} mono>
                       {passedCount}/{selfTest.checks.length} passed
-                    </HoloChip>
-                  </motion.div>
+                    </Pill>
+                  </div>
                 )}
               </div>
             )}
-          </HoloPanel>
+          </Surface>
         </div>
       </div>
 
-      {/* Data & Storage Transparency HoloPanel */}
-      <HoloPanel as="section" tone="cyan" className="space-y-4">
-        <SectionHeader
-          eyebrow="PERSISTENCE & DURABILITY"
-          eyebrowIcon={<HardDrive className="w-3.5 h-3.5 shrink-0" />}
+      {/* Data & Storage Transparency Surface */}
+      <Surface as="section" padding="md" className="space-y-4">
+        <SectionTitle
+          eyebrow="Persistence & Durability"
+          eyebrowIcon={<HardDrive className="w-3.5 h-3.5 text-[#22D3EE]" />}
           title="Data & Storage"
           subtitle={
             storageInfo?.note ||
@@ -782,52 +707,44 @@ export const ManualsAndTests: React.FC = () => {
           }
           actions={
             storageInfo ? (
-              <HoloChip
-                tone={storageInfo.systemOfRecord.includes("MaintainX") ? "emerald" : "amber"}
+              <Pill
+                tone={storageInfo.systemOfRecord.includes("MaintainX") ? "safe" : "caution"}
                 dot
               >
                 {storageInfo.systemOfRecord}
-              </HoloChip>
+              </Pill>
             ) : undefined
           }
         />
 
         {!storageInfo ? (
-          <div className="text-xs font-mono text-[var(--hud-text-muted)]">
-            Loading storage topology…
+          <div className="text-xs font-mono text-[var(--calm-text-muted)]">
+            Loading storage info…
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* 1. OEM Knowledge Base (Durable — ships with code) */}
             <div className="rounded-2xl border border-[#22C55E]/35 bg-[#22C55E]/6 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase text-[#22C55E]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[#22C55E]">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>OEM Manuals</span>
                 </span>
-                <HoloChip tone="emerald">Durable</HoloChip>
+                <Pill tone="safe">Durable</Pill>
               </div>
-              <div className="text-xs font-mono text-[var(--hud-text-secondary)] space-y-1">
-                <div>
-                  Dir: <span className="text-[var(--hud-text)]">{storageInfo.knowledgeBase.manualsDir}</span>
-                </div>
-                <div>
-                  Embed: <span className="text-[var(--hud-text)]">{storageInfo.knowledgeBase.embeddingModel}</span>
-                </div>
-                <div>
-                  Cache: <span className="text-[var(--hud-text)]">{storageInfo.knowledgeBase.embeddingCache}</span>
-                </div>
+              <div className="text-xs font-mono text-[var(--calm-text-secondary)] space-y-1">
+                <div>Dir: {storageInfo.knowledgeBase.manualsDir}</div>
+                <div>Embed: {storageInfo.knowledgeBase.embeddingModel}</div>
+                <div>Cache: {storageInfo.knowledgeBase.embeddingCache}</div>
               </div>
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {storageInfo.knowledgeBase.manuals.map((docId) => (
-                  <HoloChip key={docId} tone="cyan">
+                  <Pill key={docId} tone="accent" mono>
                     {docId}
-                  </HoloChip>
+                  </Pill>
                 ))}
               </div>
             </div>
 
-            {/* 2. CMMS System of Record */}
             <div
               className={`rounded-2xl border p-4 space-y-2.5 ${
                 storageInfo.systemOfRecord.includes("MaintainX")
@@ -837,7 +754,7 @@ export const ManualsAndTests: React.FC = () => {
             >
               <div className="flex items-center justify-between gap-2">
                 <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase ${
+                  className={`inline-flex items-center gap-1.5 text-xs font-mono font-semibold ${
                     storageInfo.systemOfRecord.includes("MaintainX")
                       ? "text-[#22C55E]"
                       : "text-[#F59E0B]"
@@ -850,36 +767,35 @@ export const ManualsAndTests: React.FC = () => {
                   )}
                   <span>System of Record</span>
                 </span>
-                <HoloChip
-                  tone={storageInfo.systemOfRecord.includes("MaintainX") ? "emerald" : "amber"}
-                >
+                <Pill tone={storageInfo.systemOfRecord.includes("MaintainX") ? "safe" : "caution"}>
                   {storageInfo.systemOfRecord.includes("MaintainX") ? "Durable" : "Ephemeral"}
-                </HoloChip>
+                </Pill>
               </div>
-              <div className="text-sm font-semibold">{storageInfo.systemOfRecord}</div>
-              <div className="text-xs font-mono text-[var(--hud-text-secondary)] space-y-1">
+              <div className="text-sm font-semibold text-[var(--calm-text)]">
+                {storageInfo.systemOfRecord}
+              </div>
+              <div className="text-xs font-mono text-[var(--calm-text-secondary)] space-y-1">
                 <div>Outbox queue: {storageInfo.outboxSize}</div>
                 <div>
-                  Uploaded manual chunks: {storageInfo.knowledgeBase.uploadedChunks}{" "}
+                  Uploaded chunks: {storageInfo.knowledgeBase.uploadedChunks}{" "}
                   <span className="text-[#F59E0B]">(ephemeral · session-only)</span>
                 </div>
               </div>
             </div>
 
-            {/* 3. Ephemeral Runtime Disk */}
             <div className="rounded-2xl border border-[#F59E0B]/40 bg-[#F59E0B]/8 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase text-[#F59E0B]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[#F59E0B]">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span>Runtime Disk</span>
                 </span>
-                <HoloChip tone="amber">Ephemeral</HoloChip>
+                <Pill tone="caution">Ephemeral</Pill>
               </div>
-              <div className="text-xs font-mono text-[var(--hud-text-secondary)]">
-                Dir: <span className="text-[var(--hud-text)]">{storageInfo.runtimeDir}</span>
+              <div className="text-xs font-mono text-[var(--calm-text-secondary)]">
+                Dir: {storageInfo.runtimeDir}
               </div>
               {storageInfo.runtimeFiles.length === 0 ? (
-                <div className="text-xs font-mono text-[var(--hud-text-muted)]">
+                <div className="text-xs font-mono text-[var(--calm-text-muted)]">
                   No runtime files written yet.
                 </div>
               ) : (
@@ -887,10 +803,10 @@ export const ManualsAndTests: React.FC = () => {
                   {storageInfo.runtimeFiles.map((f) => (
                     <div
                       key={f.name}
-                      className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--hud-text-secondary)]"
+                      className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--calm-text-secondary)]"
                     >
                       <span className="truncate">{f.name}</span>
-                      <span className="shrink-0 tabular-nums text-[var(--hud-text-muted)]">
+                      <span className="shrink-0 tabular-nums text-[var(--calm-text-muted)]">
                         {formatBytes(f.sizeBytes)}
                       </span>
                     </div>
@@ -900,7 +816,7 @@ export const ManualsAndTests: React.FC = () => {
             </div>
           </div>
         )}
-      </HoloPanel>
-    </TabStage>
+      </Surface>
+    </div>
   );
 };

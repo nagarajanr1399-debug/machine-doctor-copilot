@@ -6,6 +6,8 @@
 
 **Talk to your machine's manual — in your own language — with safety enforced by the server, not by luck.**
 
+🚀 **Live Demo:** [https://machine-doctor-1.ai.studio/](https://machine-doctor-1.ai.studio/)
+
 ![Gemini Live](https://img.shields.io/badge/Gemini_Live-gemini--3.8--live-4285F4?logo=googlegemini&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
@@ -14,12 +16,12 @@
 ![Tailwind](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-ready-4285F4?logo=googlecloud&logoColor=white)
 ![MaintainX](https://img.shields.io/badge/CMMS-MaintainX_REST_v1-0B5FFF)
-![Tests](https://img.shields.io/badge/tests-50%2F50_passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-55%2F55_passing-brightgreen)
 ![Languages](https://img.shields.io/badge/languages-10_%2B_Auto-orange)
 
 **Team Techno Crackers** · Build with Google Gemini Hackathon · Problem Statement 01
 
-[Problem](#-problem) · [Solution](#-solution) · [Architecture](#-system-architecture) · [Flows](#-how-a-voice-turn-works) · [Safety](#-safety-model-loto-gate) · [CMMS](#-live-cmms-integration-maintainx) · [Quick start](#-quick-start) · [API](#-api-reference) · [Docs](#-documentation)
+[Live Demo](https://machine-doctor-1.ai.studio/) · [Problem](#-problem) · [Solution](#-solution) · [Architecture](#-system-architecture) · [Flows](#-how-a-voice-turn-works) · [Safety](#-safety-model-loto-gate) · [CMMS](#-live-cmms-integration-maintainx) · [Quick start](#-quick-start) · [API](#-api-reference) · [Docs](#-documentation)
 
 </div>
 
@@ -231,7 +233,7 @@ Seed the demo machines and parts into a MaintainX org once: `npx tsx scripts/cmm
 | **CMMS** | MaintainX REST API v1 (pluggable `CmmsAdapter`, mock fallback) |
 | **Observability** | Structured JSON logging, Google Cloud Logging, Cloud Monitoring log-based metrics |
 | **Deploy** | Docker (`node:22-slim`), Google Cloud Run (`deploy.sh`), Secret Manager |
-| **Quality** | Vitest (50 tests / 7 files), `tsc --noEmit`, runtime `/api/selftest` |
+| **Quality** | Vitest (55 tests / 8 files), `tsc --noEmit`, runtime `/api/selftest` |
 
 ---
 
@@ -274,8 +276,8 @@ machine-doctor/
 **Prerequisites:** Node.js 22+, a Gemini API key. MaintainX is optional.
 
 ```bash
-git clone https://github.com/nagarajanr1399-debug/machine-doctor.git
-cd machine-doctor
+git clone https://github.com/nagarajanr1399-debug/machine-doctor-copilot.git
+cd machine-doctor-copilot
 npm install
 cp .env.example .env       # fill in GEMINI_API_KEY (never commit .env)
 npm run dev                # http://localhost:3000
@@ -330,7 +332,7 @@ Open the app, pick a language, tap **Start call** and say *"VMC-2 alarm 2001"*.
 
 ```bash
 npm run lint     # tsc --noEmit
-npm test         # Vitest — 50 tests across 7 files
+npm test         # Vitest — 55 tests across 8 files
 npm run build    # production build
 curl http://localhost:3000/api/selftest
 ```

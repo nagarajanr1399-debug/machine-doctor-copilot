@@ -33,6 +33,13 @@ import { getStageCard } from "./server/prompts.ts";
 import { ragEngine } from "./server/rag.ts";
 import { Store, store } from "./server/store.ts";
 import { cmms } from "./server/cmms/index.ts";
+import {
+  analyzeMediaBuffer,
+  getStoredMediaFile,
+  listMediaRecords,
+  validateMediaUpload,
+} from "./server/media.ts";
+import { getDurableStorageSummary } from "./server/durableStorage.ts";
 
 // Per-IP rate limiter for WebSocket sessions
 const ipSessionTimestamps = new Map<string, number[]>();
@@ -250,6 +257,179 @@ async function startServer() {
 
   // Knowledge Lab manual uploader (C2) — extracts [[PAGE n]] chunks, embeds & persists (admin-gated if ADMIN_CODE is set)
   app.post("/api/manuals/upload", requireAdminCodeForUpload, createManualUploadHandler());
+
+  // Video & image analyzer (Phase 3) — supports raw binary (up to 50 MB) or JSON base64
+  const mediaRawParser = express.raw({
+    type: ["video/*", "image/*", "application/octet-stream"],
+    limit: "51mb",
+  });
+  app.post(
+    "/api/media/analyze",
+    (req, res, next) => {
+      mediaRawParser(req, res, (err) => {
+        if (err) {
+          const status =
+            typeof (err as { status?: number }).status === "number"
+              ? (err as { status: number }).status
+              : 413;
+          res.status(status === 413 ? 413 : 400).json({
+            error:
+              status === 413
+                ? "Media file exceeds the 50 MB maximum limit."
+                : "Invalid media payload.",
+          });
+          return;
+        }
+        next();
+      });
+    },
+    async (req, res) => {
+      const start = Date.now();
+      let buffer: Buffer | undefined;
+      let mimeType = "";
+      let fileName = "clip.webm";
+      let machineHint = "";
+      let durationSec: number | undefined;
+      let sessionId = "http_media";
+
+      if (Buffer.isBuffer(req.body)) {
+        buffer = req.body;
+        mimeType = String(req.header("content-type") || "");
+        try {
+          fileName = decodeURIComponent(String(req.header("x-file-name") || "clip.webm"));
+        } catch {
+          fileName = String(req.header("x-file-name") || "clip.webm");
+        }
+        machineHint = String(req.header("x-machine-id") || req.query.machine || "");
+        const durHdr = Number(req.header("x-duration-sec") || req.query.durationSec || "");
+        if (Number.isFinite(durHdr) && durHdr > 0) durationSec = durHdr;
+        sessionId = String(req.header("x-session-id") || "http_media");
+      } else if (req.body && typeof req.body === "object") {
+        const body = req.body as {
+          fileName?: string;
+          mimeType?: string;
+          dataBase64?: string;
+          machineId?: string;
+          durationSec?: number;
+          sessionId?: string;
+        };
+        if (typeof body.dataBase64 === "string" && body.dataBase64.trim()) {
+          const cleanB64 = body.dataBase64.replace(/^data:[^;]+;base64,/, "");
+          buffer = Buffer.from(cleanB64, "base64");
+        }
+        mimeType = String(body.mimeType || "");
+        fileName = String(body.fileName || "clip.webm");
+        machineHint = String(body.machineId || "");
+        if (typeof body.durationSec === "number" && Number.isFinite(body.durationSec)) {
+          durationSec = body.durationSec;
+        }
+        if (body.sessionId) sessionId = String(body.sessionId);
+      }
+
+      const validated = validateMediaUpload({
+        buffer,
+        mimeType,
+        fileName,
+        machineHint,
+        durationSec,
+      });
+      if (validated.ok === false) {
+        res.status(validated.status).json({ error: validated.error });
+        return;
+      }
+
+      try {
+        const analysis = await analyzeMediaBuffer(validated);
+        const latencyMs = Date.now() - start;
+        const evt = store.addEvent({
+          session_id: sessionId,
+          tool: "media_analyze",
+          args: {
+            mediaId: analysis.mediaId,
+            kind: analysis.kind,
+            machine_id: analysis.machine,
+            sizeBytes: analysis.sizeBytes,
+          },
+          status: "ok",
+          summary: `Analysed ${analysis.kind} on ${analysis.machine} (${(
+            analysis.sizeBytes /
+            (1024 * 1024)
+          ).toFixed(1)} MB)`,
+          latency_ms: latencyMs,
+        });
+        metricsBus.emitToolEvent(evt);
+        res.json(analysis);
+      } catch (err) {
+        const latencyMs = Date.now() - start;
+        const detail = errMessage(err);
+        const evt = store.addEvent({
+          session_id: sessionId,
+          tool: "media_analyze",
+          args: { fileName: validated.fileName, kind: validated.kind },
+          status: "error",
+          summary: `Media analyze failed: ${validated.fileName}`,
+          latency_ms: latencyMs,
+        });
+        metricsBus.emitToolEvent(evt);
+        res.status(500).json({
+          error: "Could not analyse media clip — try a shorter clip or photo.",
+          detail,
+        });
+      }
+    }
+  );
+
+  // Read-only list of uploaded/analysed field media for Supervisor Media Inbox
+  app.get("/api/media/list", (_req, res) => {
+    res.json({
+      items: listMediaRecords(),
+      storage: getDurableStorageSummary(),
+    });
+  });
+
+  // Read-only media streaming endpoint with strict ID validation, path confinement & Range support
+  app.get("/api/media/file/:mediaId", (req, res) => {
+    const mediaId = String(req.params.mediaId || "");
+    const resolved = getStoredMediaFile(mediaId);
+    if (!resolved) {
+      res.status(404).json({ error: "Media file not found." });
+      return;
+    }
+
+    const { filePath, mimeType, sizeBytes } = resolved;
+    const range = req.headers.range;
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!m) {
+        res.status(416).end();
+        return;
+      }
+      const startByte = m[1] ? Number(m[1]) : 0;
+      const endByte = m[2] ? Math.min(Number(m[2]), sizeBytes - 1) : sizeBytes - 1;
+      if (
+        !Number.isFinite(startByte) ||
+        !Number.isFinite(endByte) ||
+        startByte < 0 ||
+        startByte > endByte ||
+        startByte >= sizeBytes
+      ) {
+        res.status(416).end();
+        return;
+      }
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${startByte}-${endByte}/${sizeBytes}`);
+      res.setHeader("Content-Length", String(endByte - startByte + 1));
+      fs.createReadStream(filePath, { start: startByte, end: endByte }).pipe(res);
+      return;
+    }
+
+    res.setHeader("Content-Length", String(sizeBytes));
+    fs.createReadStream(filePath).pipe(res);
+  });
 
   // Self-test route verifying store, RAG grounding, LOTO split intents, machine switch, and verbal read-back
   app.get("/api/selftest", async (_req, res) => {

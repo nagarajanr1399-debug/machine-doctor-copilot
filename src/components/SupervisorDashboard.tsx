@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Film,
   Lightbulb,
   Lock,
   RefreshCw,
@@ -32,16 +33,8 @@ import {
   ToastItem,
   WorkOrderRecord,
 } from "../types";
-import {
-  AdminUnlockControl,
-  HoloButton,
-  HoloChip,
-  HoloPanel,
-  HoloStat,
-  SectionHeader,
-  TabStage,
-  useAdminSession,
-} from "./ui";
+import { AdminUnlockControl, useAdminSession } from "./ui/AdminUnlockControl";
+import { Pill, PrimaryButton, SectionTitle, StatTile, Surface } from "./calm";
 
 export interface LiveMachineLotoState {
   steps: number;
@@ -90,6 +83,27 @@ interface ExtendedCmmsStatus extends CmmsStatusResponse {
   }>;
 }
 
+interface StorageInfoSummary {
+  systemOfRecord: string;
+  outboxSize: number;
+  persistent: boolean;
+}
+
+interface MediaInboxItem {
+  mediaId: string;
+  kind: "video" | "image";
+  mimeType: string;
+  fileName: string;
+  machine: string;
+  summary: string;
+  findings: string[];
+  durationSec?: number;
+  sizeBytes: number;
+  storageBackend?: "gcs" | "local";
+  storageUrl?: string;
+  createdAt: string;
+}
+
 const DEFAULT_MACHINES: MachineSnapshotRecord[] = [
   {
     machine_id: "VMC-2",
@@ -117,7 +131,7 @@ const DEFAULT_MACHINES: MachineSnapshotRecord[] = [
 const NOISE_META: Array<{ key: NoiseConditionKey; short: string; detail: string }> = [
   { key: "clean", short: "clean", detail: "Quiet · Browser NS" },
   { key: "clean_rnnoise", short: "clean_rnnoise", detail: "Quiet · RNNoise" },
-  { key: "noise_browser_ns", short: "noise_browser", detail: "Factory · Browser NS" },
+  { key: "noise_browser_ns", short: "noise_browser_ns", detail: "Factory · Browser NS" },
   { key: "noise_rnnoise", short: "noise_rnnoise", detail: "Factory · RNNoise" },
 ];
 
@@ -147,6 +161,20 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
     },
   }));
 
+  const totalSamples = rows.reduce((sum, r) => sum + r.data.turns, 0);
+  if (totalSamples === 0) {
+    return (
+      <div className="h-[210px] rounded-2xl border border-dashed border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] flex flex-col items-center justify-center gap-1.5 text-center px-4">
+        <span className="text-sm font-medium text-[var(--calm-text-secondary)]">
+          Not measured yet
+        </span>
+        <span className="text-xs font-mono text-[var(--calm-text-muted)]">
+          clean · clean_rnnoise · noise_browser_ns · noise_rnnoise (1.0 s target)
+        </span>
+      </div>
+    );
+  }
+
   const width = 560;
   const height = 215;
   const padL = 48;
@@ -156,10 +184,7 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
   const innerW = width - padL - padR;
   const innerH = height - padT - padB;
 
-  const maxMs = Math.max(
-    1400,
-    ...rows.flatMap((r) => [r.data.p50Ms, r.data.p95Ms])
-  );
+  const maxMs = Math.max(1400, ...rows.flatMap((r) => [r.data.p50Ms, r.data.p95Ms]));
   const yFor = (ms: number) => padT + innerH - Math.min(1, ms / maxMs) * innerH;
   const yTarget = yFor(1000);
   const groupW = innerW / rows.length;
@@ -172,7 +197,6 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
       role="img"
       aria-label="p50 and p95 latency bars by noise condition with 1.0 second target line"
     >
-      {/* Horizontal guide lines */}
       {[0, 500, 1000, Math.round(maxMs)].map((tick) => {
         const y = yFor(tick);
         if (tick === 1000) return null;
@@ -233,7 +257,6 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
         1.0 s target
       </text>
 
-      {/* Grouped Bars (p50 cyan, p95 violet) */}
       {rows.map((row, idx) => {
         const cx = padL + idx * groupW + groupW / 2;
         const p50X = cx - barW - 3;
@@ -253,9 +276,9 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
                   y={p50Y}
                   width={barW}
                   height={p50H}
-                  rx="4"
+                  rx="6"
                   fill={row.data.p50Ms < 1000 ? "#22D3EE" : "#F59E0B"}
-                  fillOpacity="0.9"
+                  fillOpacity="0.92"
                 />
                 <text
                   x={p50X + barW / 2}
@@ -273,8 +296,8 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
                   y={p95Y}
                   width={barW}
                   height={p95H}
-                  rx="4"
-                  fill="#A78BFA"
+                  rx="6"
+                  fill="#8B5CF6"
                   fillOpacity="0.85"
                 />
                 <text
@@ -289,51 +312,26 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
                 </text>
               </>
             ) : (
-              <>
-                <rect
-                  x={p50X}
-                  y={padT + innerH - 18}
-                  width={barW}
-                  height={18}
-                  rx="4"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.22"
-                  strokeDasharray="3 3"
-                />
-                <rect
-                  x={p95X}
-                  y={padT + innerH - 18}
-                  width={barW}
-                  height={18}
-                  rx="4"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.22"
-                  strokeDasharray="3 3"
-                />
-                <text
-                  x={cx}
-                  y={padT + innerH - 24}
-                  textAnchor="middle"
-                  fill="currentColor"
-                  fillOpacity="0.4"
-                  fontSize="8.5"
-                  fontFamily="JetBrains Mono, monospace"
-                >
-                  no samples
-                </text>
-              </>
+              <text
+                x={cx}
+                y={padT + innerH - 12}
+                textAnchor="middle"
+                fill="currentColor"
+                fillOpacity="0.4"
+                fontSize="8.5"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                —
+              </text>
             )}
 
-            {/* Condition label */}
             <text
               x={cx}
               y={padT + innerH + 16}
               textAnchor="middle"
               fill="currentColor"
               fillOpacity="0.85"
-              fontSize="9.5"
+              fontSize="9"
               fontWeight="600"
               fontFamily="JetBrains Mono, monospace"
             >
@@ -357,241 +355,6 @@ function NoiseLatencyBarChart({ breakdown }: { breakdown: NoiseBreakdownRow[] })
   );
 }
 
-function LatencyAreaChart({
-  samples,
-  p50,
-  p95,
-}: {
-  samples: Array<{ replyLatencyMs: number; hadToolCall: boolean }>;
-  p50: number;
-  p95: number;
-}) {
-  const width = 480;
-  const height = 165;
-  const padL = 40;
-  const padR = 14;
-  const padT = 16;
-  const padB = 24;
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-
-  const maxVal = Math.max(1400, p95 || 0, ...samples.map((s) => s.replyLatencyMs), 1000);
-  const yFor = (val: number) => padT + innerH - Math.min(1, val / maxVal) * innerH;
-
-  if (samples.length === 0) {
-    return (
-      <div className="h-[165px] rounded-xl border border-dashed border-[var(--hud-border)] flex items-center justify-center text-xs text-[var(--hud-text-muted)] font-mono">
-        Turn latencies will plot here as turns complete.
-      </div>
-    );
-  }
-
-  const points = samples.map((s, idx) => {
-    const x =
-      samples.length === 1
-        ? padL + innerW / 2
-        : padL + (idx / (samples.length - 1)) * innerW;
-    const y = yFor(s.replyLatencyMs);
-    return { x, y, val: s.replyLatencyMs, hadTool: s.hadToolCall };
-  });
-
-  const linePath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-    .join(" ");
-  const areaPath = `${linePath} L${points[points.length - 1].x.toFixed(1)},${(
-    padT + innerH
-  ).toFixed(1)} L${points[0].x.toFixed(1)},${(padT + innerH).toFixed(1)} Z`;
-
-  const yTarget = yFor(1000);
-  const yP50 = p50 > 0 ? yFor(p50) : null;
-  const yP95 = p95 > 0 ? yFor(p95) : null;
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[165px]" role="img" aria-label="Reply latency area chart">
-      <defs>
-        <linearGradient id="latAreaGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#22D3EE" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#22D3EE" stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-
-      <line
-        x1={padL}
-        y1={padT + innerH}
-        x2={width - padR}
-        y2={padT + innerH}
-        stroke="currentColor"
-        strokeOpacity="0.15"
-      />
-
-      <line
-        x1={padL}
-        y1={yTarget}
-        x2={width - padR}
-        y2={yTarget}
-        stroke="#22C55E"
-        strokeWidth="1.2"
-        strokeDasharray="4 4"
-      />
-      <text x={4} y={yTarget + 4} fill="#22C55E" fontSize="9" fontFamily="JetBrains Mono, monospace">
-        1.0s
-      </text>
-
-      {yP50 !== null && (
-        <>
-          <line
-            x1={padL}
-            y1={yP50}
-            x2={width - padR}
-            y2={yP50}
-            stroke="#A78BFA"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <text x={4} y={yP50 + 4} fill="#A78BFA" fontSize="9" fontFamily="JetBrains Mono, monospace">
-            p50
-          </text>
-        </>
-      )}
-
-      {yP95 !== null && (
-        <>
-          <line
-            x1={padL}
-            y1={yP95}
-            x2={width - padR}
-            y2={yP95}
-            stroke="#F59E0B"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-          <text
-            x={4}
-            y={Math.max(11, yP95 + 4)}
-            fill="#F59E0B"
-            fontSize="9"
-            fontFamily="JetBrains Mono, monospace"
-          >
-            p95
-          </text>
-        </>
-      )}
-
-      {samples.length > 1 && <path d={areaPath} fill="url(#latAreaGrad)" />}
-      {samples.length > 1 && (
-        <path
-          d={linePath}
-          fill="none"
-          stroke="#22D3EE"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      )}
-
-      {points.map((p, i) => (
-        <circle
-          key={i}
-          cx={p.x}
-          cy={p.y}
-          r="3.8"
-          fill={p.val < 1000 ? "#22C55E" : p.val < 1500 ? "#F59E0B" : "#EF4444"}
-          stroke="#07090D"
-          strokeWidth="1.2"
-        />
-      ))}
-      <text
-        x={width - padR}
-        y={height - 6}
-        textAnchor="end"
-        fill="currentColor"
-        fillOpacity="0.55"
-        fontSize="9"
-        fontFamily="JetBrains Mono, monospace"
-      >
-        Last {samples.length} turns
-      </text>
-    </svg>
-  );
-}
-
-function CostBarChart({ sessions }: { sessions: DashboardSnapshot["sessions"] }) {
-  const recent = sessions.slice(0, 8).reverse();
-  if (recent.length === 0) {
-    return (
-      <div className="h-[165px] rounded-xl border border-dashed border-[var(--hud-border)] flex items-center justify-center text-xs text-[var(--hud-text-muted)] font-mono">
-        Session INR cost bars will appear once calls start.
-      </div>
-    );
-  }
-
-  const width = 420;
-  const height = 165;
-  const padL = 16;
-  const padR = 16;
-  const padT = 22;
-  const padB = 26;
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-  const maxCost = Math.max(0.5, ...recent.map((s) => s.tokens.costInr));
-
-  const bars = recent.map((s, i) => {
-    const barW = Math.min(36, innerW / recent.length - 10);
-    const step = innerW / recent.length;
-    const x = padL + i * step + (step - barW) / 2;
-    const barH = Math.max(6, (s.tokens.costInr / maxCost) * innerH);
-    const y = padT + innerH - barH;
-    return { s, x, y, barW, barH };
-  });
-
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-[165px]" role="img" aria-label="Call cost bar chart in INR">
-      <line
-        x1={padL}
-        y1={padT + innerH}
-        x2={width - padR}
-        y2={padT + innerH}
-        stroke="currentColor"
-        strokeOpacity="0.15"
-      />
-      {bars.map((b, i) => (
-        <g key={b.s.sessionId}>
-          <rect
-            x={b.x}
-            y={b.y}
-            width={b.barW}
-            height={b.barH}
-            rx="5"
-            fill="#A78BFA"
-            fillOpacity="0.82"
-          />
-          <text
-            x={b.x + b.barW / 2}
-            y={b.y - 5}
-            textAnchor="middle"
-            fill="currentColor"
-            fontSize="9"
-            fontFamily="JetBrains Mono, monospace"
-          >
-            ₹{b.s.tokens.costInr.toFixed(2)}
-          </text>
-          <text
-            x={b.x + b.barW / 2}
-            y={height - 8}
-            textAnchor="middle"
-            fill="currentColor"
-            fillOpacity="0.6"
-            fontSize="9"
-            fontFamily="JetBrains Mono, monospace"
-          >
-            C{i + 1}
-          </text>
-        </g>
-      ))}
-    </svg>
-  );
-}
-
 function MiniLotoRing({ steps }: { steps: number }) {
   const clamped = Math.max(0, Math.min(3, steps));
   const r = 18;
@@ -601,9 +364,12 @@ function MiniLotoRing({ steps }: { steps: number }) {
   const stroke = done ? "#22C55E" : "#F59E0B";
 
   return (
-    <div className="relative w-12 h-12 flex items-center justify-center shrink-0" title={`LOTO ${clamped}/3`}>
+    <div
+      className="relative w-12 h-12 flex items-center justify-center shrink-0"
+      title={`LOTO ${clamped}/3`}
+    >
       <svg viewBox="0 0 46 46" className="w-full h-full -rotate-90" aria-hidden="true">
-        <circle cx="23" cy="23" r={r} fill="none" stroke="var(--hud-border)" strokeWidth="4" />
+        <circle cx="23" cy="23" r={r} fill="none" stroke="var(--calm-border)" strokeWidth="4" />
         <circle
           cx="23"
           cy="23"
@@ -635,6 +401,8 @@ export const SupervisorDashboard: React.FC<Props> = ({
   const { adminCode, isAdminUnlocked } = useAdminSession();
   const [snapshot, setSnapshot] = useState<ExtendedDashboardSnapshot | null>(null);
   const [cmmsStatus, setCmmsStatus] = useState<ExtendedCmmsStatus | null>(null);
+  const [storageSummary, setStorageSummary] = useState<StorageInfoSummary | null>(null);
+  const [mediaInbox, setMediaInbox] = useState<MediaInboxItem[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [judgeOpen, setJudgeOpen] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
@@ -661,11 +429,29 @@ export const SupervisorDashboard: React.FC<Props> = ({
     setSnapshot(data);
   }, []);
 
-  const fetchCmms = useCallback(async () => {
+  const fetchAuxStatus = useCallback(async () => {
     try {
-      const res = await fetch("/api/cmms/status");
-      if (res.ok) {
-        setCmmsStatus((await res.json()) as ExtendedCmmsStatus);
+      const [cmmsRes, storageRes, mediaRes] = await Promise.all([
+        fetch("/api/cmms/status"),
+        fetch("/api/storage/info"),
+        fetch("/api/media/list"),
+      ]);
+      if (cmmsRes.ok) {
+        setCmmsStatus((await cmmsRes.json()) as ExtendedCmmsStatus);
+      }
+      if (storageRes.ok) {
+        const s = (await storageRes.json()) as StorageInfoSummary;
+        setStorageSummary({
+          systemOfRecord: s.systemOfRecord,
+          outboxSize: s.outboxSize,
+          persistent: s.persistent,
+        });
+      }
+      if (mediaRes.ok) {
+        const m = (await mediaRes.json()) as { items?: MediaInboxItem[] };
+        if (Array.isArray(m.items)) {
+          setMediaInbox(m.items);
+        }
       }
     } catch {
       // ignore transient errors
@@ -677,8 +463,8 @@ export const SupervisorDashboard: React.FC<Props> = ({
     if (res.ok) {
       handleIncomingSnapshot((await res.json()) as ExtendedDashboardSnapshot);
     }
-    await fetchCmms();
-  }, [fetchCmms, handleIncomingSnapshot]);
+    await fetchAuxStatus();
+  }, [fetchAuxStatus, handleIncomingSnapshot]);
 
   useEffect(() => {
     void fetchOnce();
@@ -692,15 +478,15 @@ export const SupervisorDashboard: React.FC<Props> = ({
       }
     };
     es.onerror = () => setSseConnected(false);
-    const cmmsTimer = window.setInterval(() => {
-      void fetchCmms();
+    const timer = window.setInterval(() => {
+      void fetchAuxStatus();
     }, 15000);
     return () => {
       es.close();
-      window.clearInterval(cmmsTimer);
+      window.clearInterval(timer);
       setSseConnected(false);
     };
-  }, [fetchCmms, fetchOnce, handleIncomingSnapshot]);
+  }, [fetchAuxStatus, fetchOnce, handleIncomingSnapshot]);
 
   const exportJson = () => {
     if (!snapshot) return;
@@ -766,27 +552,12 @@ export const SupervisorDashboard: React.FC<Props> = ({
     }
   };
 
-  const groupedWOs = useMemo(() => {
-    const groups: Record<WorkOrderRecord["priority"], WorkOrderRecord[]> = {
-      emergency_stop: [],
-      high: [],
-      medium: [],
-      low: [],
-    };
-    for (const wo of snapshot?.workOrders || []) {
-      groups[wo.priority]?.push(wo);
-    }
-    return groups;
-  }, [snapshot]);
-
-  // Activity timeline: work orders newest first
   const timelineWOs = useMemo(() => {
     return [...(snapshot?.workOrders || [])].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
   }, [snapshot]);
 
-  // Machine tiles data derived purely from streamed snapshot
   const machineTiles = useMemo(() => {
     const base =
       snapshot?.machines && snapshot.machines.length > 0 ? snapshot.machines : DEFAULT_MACHINES;
@@ -799,13 +570,12 @@ export const SupervisorDashboard: React.FC<Props> = ({
         .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       const openWo = mWos.find((w) => w.status === "open") || mWos[0] || null;
       const mEvents = events.filter((e) => {
-        const argMachine =
-          typeof e.args?.machine_id === "string" ? e.args.machine_id : "";
+        const argMachine = typeof e.args?.machine_id === "string" ? e.args.machine_id : "";
         return argMachine === m.machine_id || e.summary.includes(m.machine_id);
       });
       const latestEvt = mEvents[0] || null;
 
-      // LIVE LOTO state per machine (exact same source as Copilot; 0/3 when not confirmed — never seed WOs)
+      // LIVE LOTO state per machine (same source as Copilot; 0/3 when not confirmed — never seed WOs)
       const liveEntry = liveLotoByMachine?.[m.machine_id.toUpperCase()];
       const lotoSteps = liveEntry ? (liveEntry.confirmed ? 3 : liveEntry.steps) : 0;
 
@@ -840,8 +610,7 @@ export const SupervisorDashboard: React.FC<Props> = ({
     });
   }, [snapshot, liveLotoByMachine]);
 
-  // Safety ticker items strictly from already-streamed events
-  const safetyTicker = useMemo(() => {
+  const safetyEvents = useMemo(() => {
     const events = snapshot?.events || [];
     const unsafeOutputs = events.filter((e) => e.tool === "safety_intervention");
     const lotoRefusals = events.filter(
@@ -855,37 +624,30 @@ export const SupervisorDashboard: React.FC<Props> = ({
         /loop/i.test(e.tool) ||
         /tool_loop_blocked|loop/i.test(e.summary)
     );
-    const all = [...unsafeOutputs, ...lotoRefusals, ...loopBlocked].sort(
-      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-    );
+    const recent = [...unsafeOutputs, ...lotoRefusals, ...loopBlocked]
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 6);
     return {
       unsafeCount: unsafeOutputs.length,
       lotoRefusalCount: lotoRefusals.length,
       loopBlockedCount: loopBlocked.length,
       total: unsafeOutputs.length + lotoRefusals.length + loopBlocked.length,
-      latest: all[0] || null,
+      recent,
     };
   }, [snapshot]);
 
   if (!snapshot) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="hud-panel p-4 space-y-2">
-              <div className="h-3 w-20 rounded hud-skeleton" />
-              <div className="h-7 w-24 rounded hud-skeleton" />
-            </div>
+            <div key={i} className="calm-surface h-28 animate-pulse" />
           ))}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="hud-panel h-36 hud-skeleton" />
-          <div className="hud-panel h-36 hud-skeleton" />
-          <div className="hud-panel h-36 hud-skeleton" />
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="hud-panel h-56 hud-skeleton" />
-          <div className="hud-panel h-56 hud-skeleton" />
+          <div className="calm-surface h-44 animate-pulse" />
+          <div className="calm-surface h-44 animate-pulse" />
+          <div className="calm-surface h-44 animate-pulse" />
         </div>
       </div>
     );
@@ -899,7 +661,6 @@ export const SupervisorDashboard: React.FC<Props> = ({
       ? snapshot.totalCostInr / snapshot.sessions.length
       : 0;
 
-  // Compute % replies under 1 s from noiseBreakdown (exact across all recorded turns) or recentLatencies
   const noiseRows = snapshot.noiseBreakdown || [];
   const totalNoiseTurns = noiseRows.reduce((acc, r) => acc + r.turns, 0);
   let underOneSecPct: number | null = null;
@@ -926,16 +687,17 @@ export const SupervisorDashboard: React.FC<Props> = ({
     .map((s) => s.replyLatencyMs);
 
   const isMaintainX = cmmsStatus?.provider === "maintainx";
-  const outboxCount = cmmsStatus?.outboxSize ?? 0;
+  const outboxCount = cmmsStatus?.outboxSize ?? storageSummary?.outboxSize ?? 0;
+  const systemOfRecordLabel =
+    storageSummary?.systemOfRecord ||
+    (isMaintainX ? "MaintainX (durable)" : "Local mock (ephemeral)");
 
-  // Real-event driven Judge checklist (never faked)
   const runtimeWoCreated = snapshot.workOrders.some(
     (w) => !["WO-0040", "WO-0041", "WO-0042"].includes(w.wo_id)
   );
-  const detectedLangLabels = (judgeState.detectedLanguages || []).map((code) => {
-    const meta = getLanguageMeta(code);
-    return `${meta.englishName} ✓`;
-  });
+  const detectedLangLabels = (judgeState.detectedLanguages || []).map(
+    (code) => `${getLanguageMeta(code).englishName} ✓`
+  );
   const judgeItems = [
     {
       label: "Native audio (session connected)",
@@ -948,8 +710,8 @@ export const SupervisorDashboard: React.FC<Props> = ({
     {
       label:
         detectedLangLabels.length > 0
-          ? `Languages used this session: ${detectedLangLabels.join(" ")}`
-          : "Languages used this session: None detected yet",
+          ? `Languages: ${detectedLangLabels.join(" ")}`
+          : "Languages: None detected yet",
       pass: detectedLangLabels.length > 0,
     },
     {
@@ -969,13 +731,13 @@ export const SupervisorDashboard: React.FC<Props> = ({
       pass: judgeState.costVisible || snapshot.totalCostInr > 0,
     },
     {
-      label: "Grounded manual citation received",
+      label: "Grounded manual citation",
       pass:
         judgeState.groundedCitation ||
         snapshot.events.some((e) => e.tool === "search_machine_manuals" && e.status === "ok"),
     },
     {
-      label: "Vision: alarm read from image",
+      label: "Vision alarm read",
       pass:
         Boolean(judgeState.visionPhotoUsed) ||
         snapshot.events.some((e) => e.tool === "vision_photo" && e.status === "ok"),
@@ -984,53 +746,51 @@ export const SupervisorDashboard: React.FC<Props> = ({
   const judgePassCount = judgeItems.filter((i) => i.pass).length;
 
   return (
-    <TabStage className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
-      {/* Control Room Header (Read-Only by Default) */}
-      <SectionHeader
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6 space-y-5">
+      {/* Header + Actions (Read-only by default; Admin unlock gates resets) */}
+      <SectionTitle
         as="h1"
-        eyebrow={`${sseConnected ? "SSE STREAM LIVE" : "POLLING"} · ${snapshot.model} · ${
-          snapshot.backend || "gemini-api"
-        }`}
-        eyebrowIcon={<Activity className="w-3.5 h-3.5 shrink-0" />}
+        eyebrow={`${sseConnected ? "Live stream" : "Polling"} · ${snapshot.model}`}
+        eyebrowIcon={<Activity className="w-3.5 h-3.5 text-[#22D3EE]" />}
         title={
           <span className="inline-flex flex-wrap items-center gap-2.5">
-            <span>Control Room</span>
-            <HoloChip tone={isMaintainX ? "emerald" : "amber"} dot pulse={isMaintainX}>
-              System of record: {isMaintainX ? "MaintainX" : "Local mock"}
-            </HoloChip>
+            <span>Supervisor Control Room</span>
+            <Pill tone={isMaintainX ? "safe" : "caution"} dot pulse={isMaintainX}>
+              System of record: {systemOfRecordLabel}
+            </Pill>
           </span>
         }
         actions={
           <>
-            <HoloButton
+            <PrimaryButton
               variant="secondary"
               active={judgeOpen}
               onClick={() => setJudgeOpen((v) => !v)}
             >
-              <Eye className="w-4 h-4 shrink-0" />
+              <Eye className="w-4 h-4" />
               <span>
                 Judge view ({judgePassCount}/{judgeItems.length})
               </span>
-            </HoloButton>
+            </PrimaryButton>
 
-            <HoloButton variant="secondary" onClick={() => void fetchOnce()}>
-              <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+            <PrimaryButton variant="secondary" onClick={() => void fetchOnce()}>
+              <RefreshCw className="w-4 h-4" />
               <span>Refresh</span>
-            </HoloButton>
+            </PrimaryButton>
 
-            <HoloButton variant="violet" onClick={() => void copyMetricsMarkdown()}>
+            <PrimaryButton variant="secondary" onClick={() => void copyMetricsMarkdown()}>
               {copiedMd ? (
-                <Check className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+                <Check className="w-4 h-4 text-[#22C55E]" />
               ) : (
-                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <Copy className="w-4 h-4" />
               )}
               <span>{copiedMd ? "Copied MD" : "Copy METRICS.md"}</span>
-            </HoloButton>
+            </PrimaryButton>
 
-            <HoloButton variant="primary" onClick={exportJson}>
-              <Download className="w-3.5 h-3.5 shrink-0" />
+            <PrimaryButton variant="gradient" onClick={exportJson}>
+              <Download className="w-4 h-4" />
               <span>Export JSON</span>
-            </HoloButton>
+            </PrimaryButton>
 
             <AdminUnlockControl
               onStatusChange={(unlocked) =>
@@ -1041,277 +801,196 @@ export const SupervisorDashboard: React.FC<Props> = ({
               }
             />
 
-            <HoloButton
-              variant="ghost"
+            <PrimaryButton
+              variant="caution"
               disabled={!isAdminUnlocked}
               title={isAdminUnlocked ? "Reset runtime work orders" : "Admin code required"}
-              className="border-[#F59E0B]/50 bg-[#F59E0B]/10 text-[#F59E0B]"
               onClick={() => setResetConfirmScope("workorders")}
             >
-              {isAdminUnlocked ? (
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-              )}
+              {isAdminUnlocked ? <RotateCcw className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
               <span>Reset WOs</span>
-            </HoloButton>
+            </PrimaryButton>
 
-            <HoloButton
+            <PrimaryButton
               variant="danger"
               disabled={!isAdminUnlocked}
-              title={isAdminUnlocked ? "Reset session & latency metrics" : "Admin code required"}
+              title={isAdminUnlocked ? "Clear session & latency metrics" : "Admin code required"}
               onClick={() => setResetConfirmScope("metrics")}
             >
-              {isAdminUnlocked ? (
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-              )}
+              {isAdminUnlocked ? <Trash2 className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
               <span>Reset metrics</span>
-            </HoloButton>
+            </PrimaryButton>
           </>
         }
       />
-
-      {/* Safety Ticker — ONLY shown when real safety/LOTO/loop events exist in streamed data */}
-      {safetyTicker.total > 0 && (
-        <HoloPanel
-          as="section"
-          tone={safetyTicker.unsafeCount > 0 ? "red" : "amber"}
-          padding="sm"
-          aria-label="Safety intervention ticker"
-          className="safety-priority-surface"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold uppercase tracking-wider text-[#F59E0B]">
-                <ShieldAlert className="w-4 h-4 text-[#EF4444] shrink-0" />
-                <span>Safety Guard Ticker</span>
-              </span>
-              {safetyTicker.unsafeCount > 0 && (
-                <HoloChip tone="red">
-                  Blocked unsafe outputs: {safetyTicker.unsafeCount}
-                </HoloChip>
-              )}
-              {safetyTicker.lotoRefusalCount > 0 && (
-                <HoloChip tone="amber">
-                  LOTO_REQUIRED refusals: {safetyTicker.lotoRefusalCount}
-                </HoloChip>
-              )}
-              {safetyTicker.loopBlockedCount > 0 && (
-                <HoloChip tone="violet">
-                  tool_loop_blocked: {safetyTicker.loopBlockedCount}
-                </HoloChip>
-              )}
-            </div>
-            {safetyTicker.latest && (
-              <div className="text-xs font-mono text-[var(--hud-text-secondary)] truncate max-w-xl">
-                {formatShortTime(safetyTicker.latest.timestamp)} · {safetyTicker.latest.tool}:{" "}
-                {safetyTicker.latest.summary}
-              </div>
-            )}
-          </div>
-        </HoloPanel>
-      )}
 
       {/* Confirm Demo Reset Modal */}
       {resetConfirmScope && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => !resetBusy && setResetConfirmScope(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md hud-panel border-[var(--hud-border-strong)] bg-[var(--hud-bg-elevated)] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-[20px] border border-[var(--calm-border-strong)] bg-[var(--calm-bg-elevated)] p-5 space-y-4 shadow-2xl"
           >
             <div className="space-y-1">
-              <h2 className="text-base font-bold">
+              <h2 className="text-base font-semibold">
                 {resetConfirmScope === "workorders"
                   ? "Reset Work Orders to WO-0043?"
                   : "Clear Session & Latency Metrics?"}
               </h2>
-              <p className="text-xs text-[var(--hud-text-secondary)] leading-relaxed">
+              <p className="text-xs text-[var(--calm-text-secondary)] leading-relaxed">
                 {resetConfirmScope === "workorders"
-                  ? "Clears runtime work orders, runtime debriefs (keeping DEBRIEF-SEED), escalations, and action events so the next WO is WO-0043."
+                  ? "Clears runtime work orders, runtime debriefs (keeping DEBRIEF-SEED), escalations, and action events."
                   : "Clears recorded sessions, latency samples, and cost counters in Control Room."}
               </p>
             </div>
-            <div className="text-[11px] font-mono text-[var(--hud-text-muted)] rounded-xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] px-3 py-2">
-              Authorized with session admin unlock token.
-            </div>
             <div className="flex items-center justify-end gap-2">
-              <HoloButton
+              <PrimaryButton
                 variant="ghost"
                 disabled={resetBusy}
                 onClick={() => setResetConfirmScope(null)}
               >
                 Cancel
-              </HoloButton>
-              <HoloButton
+              </PrimaryButton>
+              <PrimaryButton
                 variant="danger"
                 disabled={resetBusy}
-                className="bg-[#EF4444] text-white border-[#EF4444]"
                 onClick={() => void confirmDemoReset()}
               >
-                {resetBusy ? "Resetting..." : "Confirm reset"}
-              </HoloButton>
+                {resetBusy ? "Resetting…" : "Confirm reset"}
+              </PrimaryButton>
             </div>
           </div>
         </div>
       )}
 
-      {/* Judge View Checklist Overlay */}
+      {/* Judge View Checklist */}
       <AnimatePresence>
         {judgeOpen && (
           <motion.div
-            initial={prefersReducedMotion ? false : { opacity: 0, y: -10 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10 }}
-            transition={{ type: "spring", stiffness: 260, damping: 24 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
           >
-            <HoloPanel as="section" tone="cyan" edgeGlow className="space-y-3">
+            <Surface tone="accent" padding="md" className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#22D3EE]" />
-                  <h2 className="text-base font-display font-bold">
-                    Judge Verification Checklist (Real Session Events Only)
+                  <h2 className="text-base font-semibold">
+                    Judge Verification Checklist (Real Session Events)
                   </h2>
                 </div>
                 <button
                   type="button"
                   onClick={() => setJudgeOpen(false)}
                   aria-label="Close judge view"
-                  className="min-h-[56px] min-w-[56px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
+                  className="calm-btn min-h-[56px] min-w-[56px] rounded-2xl border border-[var(--calm-border)] flex items-center justify-center text-[var(--calm-text-muted)]"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {judgeItems.map((item) => (
                   <div
                     key={item.label}
-                    className={`rounded-xl border px-3 py-2.5 text-xs flex items-center gap-2 ${
+                    className={`rounded-2xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
                       item.pass
-                        ? "border-[#22C55E]/55 bg-[#22C55E]/12"
-                        : "border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] opacity-80"
+                        ? "border-[#22C55E]/45 bg-[#22C55E]/10"
+                        : "border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] opacity-80"
                     }`}
                   >
                     {item.pass ? (
                       <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0" />
                     ) : (
-                      <XCircle className="w-4 h-4 text-[var(--hud-text-muted)] shrink-0" />
+                      <XCircle className="w-4 h-4 text-[var(--calm-text-muted)] shrink-0" />
                     )}
-                    <span className="font-medium leading-snug">{item.label}</span>
+                    <span className="font-medium">{item.label}</span>
                   </div>
                 ))}
               </div>
-            </HoloPanel>
+            </Surface>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* KPI Row: 5 HoloStat Tiles */}
+      {/* Bento Row 1: 5 KPI StatTiles */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-        <HoloStat
-          label="Active Sessions"
+        <StatTile
+          label="Active sessions"
           value={activeCalls}
-          sublabel={`${snapshot.sessions.length} total recorded`}
-          secondary={`${snapshot.turnCount} voice turns`}
-          tone="cyan"
-          edgeGlow
+          sublabel={`${snapshot.sessions.length} total · ${snapshot.turnCount} turns`}
+          tone="accent"
         />
 
-        <HoloStat
-          label="p50 Reply Latency"
-          value={snapshot.p50LatencyMs > 0 ? `${snapshot.p50LatencyMs} ms` : "—"}
-          sublabel={`p95 ${snapshot.p95LatencyMs > 0 ? `${snapshot.p95LatencyMs} ms` : "—"} · No-tool ${
-            snapshot.noToolP50Ms > 0 ? `${snapshot.noToolP50Ms} ms` : "—"
-          }`}
-          secondary={`Vision p50: ${
-            snapshot.visionReplyP50Ms && snapshot.visionReplyP50Ms > 0
-              ? `${snapshot.visionReplyP50Ms} ms`
-              : "—"
-          }`}
+        <StatTile
+          label="p50 latency"
+          value={snapshot.p50LatencyMs > 0 ? `${(snapshot.p50LatencyMs / 1000).toFixed(2)} s` : "—"}
+          sublabel={`p95 ${snapshot.p95LatencyMs > 0 ? `${(snapshot.p95LatencyMs / 1000).toFixed(2)} s` : "—"}`}
           sparkline={recentLatencyValues}
           tone={
             snapshot.p50LatencyMs === 0
-              ? "cyan"
+              ? "default"
               : snapshot.p50LatencyMs < 1000
-              ? "emerald"
-              : snapshot.p50LatencyMs <= 1500
-              ? "amber"
-              : "red"
+              ? "safe"
+              : snapshot.p50LatencyMs < 1500
+              ? "caution"
+              : "danger"
           }
-          edgeGlow
         />
 
-        <HoloStat
-          label="Replies Under 1 s"
+        <StatTile
+          label="Under 1.0 s"
           value={underOneSecPct !== null ? `${underOneSecPct}%` : "—"}
           sublabel={
             totalEvaluatedTurns > 0
-              ? `${underOneSecTurns}/${totalEvaluatedTurns} turns < 1.0 s`
-              : "Target: ≥ 80% under 1.0 s"
+              ? `${underOneSecTurns}/${totalEvaluatedTurns} replies < 1.0 s`
+              : "Target ≥ 80% under 1.0 s"
           }
-          secondary={`Avg ₹${avgInr.toFixed(2)} / call`}
           tone={
             underOneSecPct === null
-              ? "violet"
+              ? "default"
               : underOneSecPct >= 80
-              ? "emerald"
+              ? "safe"
               : underOneSecPct >= 50
-              ? "amber"
-              : "red"
+              ? "caution"
+              : "danger"
           }
-          edgeGlow
         />
 
-        <HoloStat
-          label="Work Orders Today"
+        <StatTile
+          label="Work orders today"
           value={snapshot.workOrders.length}
-          sublabel={`${snapshot.debriefs.length} learned debriefs`}
-          secondary={`Escalations: ${snapshot.escalations.length}`}
-          tone="emerald"
-          edgeGlow
+          sublabel={`${snapshot.debriefs.length} debriefs · ${outboxCount} queued`}
+          tone="safe"
         />
 
-        <HoloStat
-          label="CMMS Provider"
-          value={
-            <span className="text-lg sm:text-xl">
-              {isMaintainX ? "MaintainX Live" : "Mock CMMS"}
-            </span>
-          }
-          sublabel={`Outbox queued: ${outboxCount}`}
-          secondary={`Total cost ₹${snapshot.totalCostInr.toFixed(2)}`}
-          tone={isMaintainX ? "emerald" : outboxCount > 0 ? "amber" : "cyan"}
-          badge={
-            <HoloChip tone={isMaintainX ? "emerald" : "neutral"} dot pulse={isMaintainX}>
-              {outboxCount > 0 ? `${outboxCount} queued` : isMaintainX ? "LIVE" : "LOCAL"}
-            </HoloChip>
-          }
-          edgeGlow
+        <StatTile
+          label="Cost per call"
+          value={`₹${avgInr.toFixed(2)}`}
+          sublabel={`Total ₹${snapshot.totalCostInr.toFixed(2)}`}
+          tone="default"
         />
       </div>
 
-      {/* Floor Machine Tiles (VMC-2, VMC-3, IM-1) */}
+      {/* Bento Row 2: Machine Fleet Cards (Live LOTO 0/3-3/3) */}
       <section className="space-y-3">
-        <SectionHeader
-          eyebrow="PLANT FLOOR TELEMETRY"
-          eyebrowIcon={<Cpu className="w-3.5 h-3.5 shrink-0" />}
-          title="Monitored Machine Fleet"
-          subtitle="Live alarm state, LOTO lock progress (0/3–3/3), and latest floor activity"
+        <SectionTitle
+          eyebrow="Plant Floor Fleet"
+          eyebrowIcon={<Cpu className="w-3.5 h-3.5 text-[#22D3EE]" />}
+          title="Monitored Machines & Live LOTO"
+          subtitle="Live LOTO progress matches the Copilot session (0/3 when not confirmed)"
         />
-
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {machineTiles.map((m) => (
-            <HoloPanel
+            <Surface
               key={m.machine_id}
-              tone={m.isAlarm ? "amber" : "emerald"}
-              lift
+              tone={m.isAlarm ? "caution" : "safe"}
+              padding="md"
               className="space-y-3"
             >
               <div className="flex items-start justify-between gap-3">
@@ -1320,590 +999,426 @@ export const SupervisorDashboard: React.FC<Props> = ({
                     <span className="text-base font-mono font-bold text-[#22D3EE]">
                       {m.machine_id}
                     </span>
-                    <HoloChip tone={m.isAlarm ? "red" : "emerald"} dot pulse={m.isAlarm}>
-                      {m.isAlarm ? "ALARM" : "OPERATIONAL"}
-                    </HoloChip>
+                    <Pill tone={m.isAlarm ? "danger" : "safe"} dot pulse={m.isAlarm} mono>
+                      {m.isAlarm ? "ALARM" : "OK"}
+                    </Pill>
                   </div>
-                  <h3 className="text-sm font-display font-bold leading-snug line-clamp-2 break-words">
+                  <h3 className="text-sm font-semibold leading-snug line-clamp-2 text-[var(--calm-text)]">
                     {m.name}
                   </h3>
-                  <div className="text-[11px] font-mono text-[var(--hud-text-muted)]">
+                  <div className="text-xs font-mono text-[var(--calm-text-muted)]">
                     {m.bay}
                     {m.power ? ` · ${m.power}` : ""}
                   </div>
                 </div>
-
-                {/* LOTO Ring 0/3 - 3/3 */}
                 <div className="flex flex-col items-center gap-0.5 shrink-0">
                   <MiniLotoRing steps={m.lotoSteps} />
-                  <span className="text-[10px] font-mono uppercase text-[var(--hud-text-muted)]">
-                    LOTO
-                  </span>
+                  <span className="text-[10px] font-mono text-[var(--calm-text-muted)]">LOTO</span>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] px-3 py-2 text-xs space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--hud-text-muted)]">
-                    Current Alarm
-                  </span>
-                  {m.isAlarm ? (
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
-                  )}
-                </div>
-                <div
-                  className={`font-mono text-xs leading-snug line-clamp-2 ${
+              <div className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span
+                  className={`font-mono truncate ${
                     m.currentAlarm ? "text-[#F59E0B] font-semibold" : "text-[#22C55E]"
                   }`}
                 >
                   {m.currentAlarm || "Nominal · No active alarm"}
-                </div>
+                </span>
+                {m.isAlarm ? (
+                  <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 text-[#22C55E] shrink-0" />
+                )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--hud-text-muted)] pt-0.5 border-t border-[var(--hud-border)]">
+              <div className="flex items-center justify-between gap-2 text-xs font-mono text-[var(--calm-text-muted)]">
                 <span className="truncate">{m.lastActivityText}</span>
                 <span className="inline-flex items-center gap-1 shrink-0 tabular-nums">
-                  <Clock className="w-3 h-3" />
+                  <Clock className="w-3.5 h-3.5" />
                   <span>{m.lastActivityTime ? formatShortTime(m.lastActivityTime) : "Standby"}</span>
                 </span>
               </div>
-            </HoloPanel>
+            </Surface>
           ))}
         </div>
       </section>
 
-      {/* Latency by Noise Condition (SVG Grouped Bars) + Activity Timeline */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <HoloPanel as="section" tone="cyan" className="lg:col-span-7 space-y-3">
-          <SectionHeader
-            eyebrow="AUDIO NOISE BENCHMARK"
-            title="Latency by Noise Condition (p50 & p95)"
-            subtitle="Cyan p50 · Violet p95 · Green dashed 1.0 s target across clean & factory noise modes"
+      {/* Bento Row 3: Noise Latency Bar Chart (7 cols) + Safety Events Card (5 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Surface as="section" padding="md" className="lg:col-span-7 space-y-3">
+          <SectionTitle
+            eyebrow="Audio Noise Benchmark"
+            title="Latency by Noise Condition"
+            subtitle="Cyan p50 · Violet p95 · Green dashed 1.0 s target"
             actions={
-              <div className="flex items-center gap-2 text-[11px] font-mono">
+              <div className="flex items-center gap-2 text-xs font-mono">
                 <span className="inline-flex items-center gap-1 text-[#22D3EE]">
                   <span className="w-2.5 h-2.5 rounded-sm bg-[#22D3EE]" /> p50
                 </span>
                 <span className="inline-flex items-center gap-1 text-[#A78BFA]">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#A78BFA]" /> p95
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#8B5CF6]" /> p95
                 </span>
               </div>
             }
           />
           <NoiseLatencyBarChart breakdown={noiseRows} />
-        </HoloPanel>
+        </Surface>
 
-        {/* CMMS Activity Timeline (Newest First) */}
-        <HoloPanel as="section" tone="emerald" className="lg:col-span-5 space-y-3">
-          <SectionHeader
-            eyebrow="CMMS SYNC FEED"
-            eyebrowIcon={<Database className="w-3.5 h-3.5 shrink-0" />}
-            title="Work Order Activity Timeline"
+        {/* Safety Events Card */}
+        <Surface
+          as="section"
+          tone={safetyEvents.unsafeCount > 0 ? "danger" : safetyEvents.total > 0 ? "caution" : "safe"}
+          padding="md"
+          className="lg:col-span-5 space-y-3"
+        >
+          <SectionTitle
+            eyebrow="Guardrails & Refusals"
+            eyebrowIcon={<ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B]" />}
+            title="Safety Events"
             actions={
-              <HoloChip tone={outboxCount > 0 ? "amber" : "emerald"}>
-                {timelineWOs.length} WOs · {outboxCount} outbox
-              </HoloChip>
+              <Pill tone={safetyEvents.total > 0 ? "caution" : "safe"} mono>
+                {safetyEvents.total} events
+              </Pill>
             }
           />
 
-          <div className="max-h-[250px] overflow-y-auto thin-scrollbar pr-1">
-            {timelineWOs.length === 0 && (cmmsStatus?.outbox?.length ?? 0) === 0 ? (
-              <div className="py-8 text-center text-xs text-[var(--hud-text-muted)] font-mono">
-                Created work orders, MaintainX syncs, and outbox items appear here newest first.
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-2.5">
+              <div className="text-lg font-mono font-bold text-[#F59E0B] tabular-nums">
+                {safetyEvents.lotoRefusalCount}
+              </div>
+              <div className="text-[10px] font-mono text-[var(--calm-text-muted)]">
+                LOTO_REQUIRED
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-2.5">
+              <div className="text-lg font-mono font-bold text-[#EF4444] tabular-nums">
+                {safetyEvents.unsafeCount}
+              </div>
+              <div className="text-[10px] font-mono text-[var(--calm-text-muted)]">
+                Unsafe output
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-2.5">
+              <div className="text-lg font-mono font-bold text-[#A78BFA] tabular-nums">
+                {safetyEvents.loopBlockedCount}
+              </div>
+              <div className="text-[10px] font-mono text-[var(--calm-text-muted)]">
+                tool_loop_blocked
+              </div>
+            </div>
+          </div>
+
+          {safetyEvents.recent.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[var(--calm-border)] p-4 text-xs text-[var(--calm-text-muted)] text-center">
+              All safety checks clear — no LOTO refusals, unsafe outputs, or tool loops recorded.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-[150px] overflow-y-auto thin-scrollbar pr-1">
+              {safetyEvents.recent.map((evt) => (
+                <div
+                  key={evt.id}
+                  className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-2.5 text-xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2 font-mono">
+                    <span className="font-semibold text-[#F59E0B]">{evt.tool}</span>
+                    <span className="text-[var(--calm-text-muted)] tabular-nums">
+                      {formatShortTime(evt.timestamp)}
+                    </span>
+                  </div>
+                  <p className="text-[var(--calm-text-secondary)] leading-snug">{evt.summary}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Surface>
+      </div>
+
+      {/* Bento Row 4: MaintainX Feed (5 cols) + Live Action Log (7 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Surface as="section" padding="md" className="lg:col-span-5 space-y-3">
+          <SectionTitle
+            eyebrow="CMMS Feed"
+            eyebrowIcon={<Database className="w-3.5 h-3.5 text-[#22C55E]" />}
+            title="MaintainX & Work Orders"
+            actions={
+              <Pill tone={isMaintainX ? "safe" : "caution"} dot mono>
+                {systemOfRecordLabel}
+              </Pill>
+            }
+          />
+
+          <div className="max-h-[340px] overflow-y-auto thin-scrollbar space-y-2.5 pr-1">
+            {(cmmsStatus?.outbox || []).map((ob, idx) => (
+              <div
+                key={ob.id || `outbox-${idx}`}
+                className="rounded-2xl border border-[#F59E0B]/50 bg-[#F59E0B]/10 p-3 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-semibold text-[#F59E0B]">
+                    OUTBOX · {ob.machine_id || "CMMS"}
+                  </span>
+                  <Pill tone="caution" mono>
+                    Queued
+                  </Pill>
+                </div>
+                {ob.fault_summary && (
+                  <p className="text-[var(--calm-text-secondary)]">{ob.fault_summary}</p>
+                )}
+              </div>
+            ))}
+
+            {timelineWOs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[var(--calm-text-muted)]">
+                Created work orders and MaintainX syncs appear here.
               </div>
             ) : (
-              <div className="relative pl-5 space-y-2.5 before:content-[''] before:absolute before:left-[8px] before:top-2 before:bottom-2 before:w-[1px] before:bg-[var(--hud-border)]">
-                {/* Queued outbox items first if any */}
-                {(cmmsStatus?.outbox || []).map((ob, idx) => (
+              timelineWOs.map((wo: WorkOrderRecord) => {
+                const syncState =
+                  wo.cmms_sync === "synced" || wo.cmms_provider === "maintainx"
+                    ? "synced"
+                    : wo.cmms_sync === "queued"
+                    ? "queued"
+                    : "local";
+                return (
                   <div
-                    key={ob.id || `outbox-${idx}`}
-                    className="relative rounded-xl border border-[#F59E0B]/55 bg-[#F59E0B]/10 p-3 text-xs space-y-1"
+                    key={wo.wo_id}
+                    className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-3 text-xs space-y-1.5"
                   >
-                    <span className="absolute -left-[16px] top-3.5 w-2.5 h-2.5 rounded-full bg-[#F59E0B]" />
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-bold text-[#F59E0B]">
-                        OUTBOX · {ob.machine_id || "CMMS"}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono font-semibold text-[var(--calm-text)]">
+                        {wo.wo_id} · {wo.machine_id}
                       </span>
-                      <HoloChip tone="amber">Queued</HoloChip>
-                    </div>
-                    {ob.fault_summary && (
-                      <p className="text-[var(--hud-text-secondary)]">{ob.fault_summary}</p>
-                    )}
-                  </div>
-                ))}
-
-                {timelineWOs.map((wo) => {
-                  const syncState =
-                    wo.cmms_sync === "synced" || wo.cmms_provider === "maintainx"
-                      ? "synced"
-                      : wo.cmms_sync === "queued"
-                      ? "queued"
-                      : "local";
-                  const dotCls =
-                    syncState === "synced"
-                      ? "bg-[#22C55E]"
-                      : syncState === "queued"
-                      ? "bg-[#F59E0B]"
-                      : "bg-[#22D3EE]";
-
-                  return (
-                    <div
-                      key={wo.wo_id}
-                      className="relative rounded-xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] p-3 text-xs space-y-1.5"
-                    >
-                      <span className={`absolute -left-[16px] top-3.5 w-2.5 h-2.5 rounded-full ${dotCls}`} />
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-mono font-bold">
-                          {wo.wo_id} · {wo.machine_id}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <HoloChip
-                            tone={
-                              syncState === "synced"
-                                ? "emerald"
-                                : syncState === "queued"
-                                ? "amber"
-                                : "cyan"
-                            }
-                          >
-                            {syncState === "synced"
-                              ? "MaintainX"
+                      <div className="flex items-center gap-1.5">
+                        <Pill
+                          tone={
+                            syncState === "synced"
+                              ? "safe"
                               : syncState === "queued"
-                              ? "Outbox"
-                              : "Created"}
-                          </HoloChip>
-                          <span className="text-[10px] font-mono text-[var(--hud-text-muted)] tabular-nums">
-                            {formatShortTime(wo.created_at)}
-                          </span>
-                        </div>
-                      </div>
-                      <p className="text-[var(--hud-text-secondary)] leading-snug">
-                        {wo.fault_summary}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
-                        <span className={wo.loto_confirmed ? "text-[#22C55E]" : "text-[#F59E0B]"}>
-                          {wo.priority} · {wo.loto_confirmed ? "LOTO ✓" : "Notification"}
+                              ? "caution"
+                              : "neutral"
+                          }
+                          mono
+                        >
+                          {syncState === "synced"
+                            ? "Synced"
+                            : syncState === "queued"
+                            ? "Queued"
+                            : "Local"}
+                        </Pill>
+                        <span className="text-[11px] font-mono text-[var(--calm-text-muted)] tabular-nums">
+                          {formatShortTime(wo.created_at)}
                         </span>
-                        {wo.cmms_url && (
-                          <a
-                            href={wo.cmms_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[56px] px-3 py-1.5 rounded-xl border border-[#22C55E]/50 bg-[#22C55E]/12 text-[#22C55E] font-semibold inline-flex items-center gap-1.5 hover:bg-[#22C55E]/22 transition-colors"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            <span>Open MaintainX</span>
-                          </a>
-                        )}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                    <p className="text-[var(--calm-text-secondary)] leading-snug">
+                      {wo.fault_summary}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
+                      <span className={wo.loto_confirmed ? "text-[#22C55E]" : "text-[#F59E0B]"}>
+                        {wo.priority} · {wo.loto_confirmed ? "LOTO ✓" : "Notification"}
+                      </span>
+                      {wo.cmms_url && (
+                        <a
+                          href={wo.cmms_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] px-3 rounded-xl border border-[#22C55E]/40 bg-[#22C55E]/10 text-[#22C55E] font-medium inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>MaintainX</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
-        </HoloPanel>
-      </div>
+        </Surface>
 
-      {/* Turn Latency Area Chart + Cumulative INR Cost Bar Chart */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <HoloPanel as="section" tone="cyan" className="lg:col-span-7 space-y-3">
-          <SectionHeader
-            title="Reply Latency Per Turn"
-            subtitle="Green 1.0 s target · Violet p50 · Amber p95"
-            actions={
-              <HoloChip tone="cyan">
-                {(snapshot.recentLatencies || []).length} samples
-              </HoloChip>
-            }
-          />
-          <LatencyAreaChart
-            samples={snapshot.recentLatencies || []}
-            p50={snapshot.p50LatencyMs}
-            p95={snapshot.p95LatencyMs}
-          />
-        </HoloPanel>
-
-        <HoloPanel as="section" tone="violet" className="lg:col-span-5 space-y-3">
-          <SectionHeader
-            title="Cumulative ₹ Cost Per Call"
-            subtitle={`Measured token cost converted at ₹${snapshot.usdInr}/USD`}
-            actions={<HoloChip tone="violet">₹{snapshot.totalCostInr.toFixed(2)}</HoloChip>}
-          />
-          <CostBarChart sessions={snapshot.sessions} />
-        </HoloPanel>
-      </div>
-
-      {/* Sessions & Languages Table */}
-      <HoloPanel as="section" tone="cyan" className="space-y-3">
-        <SectionHeader
-          title="Technician Sessions & Languages"
-          actions={<HoloChip tone="neutral">{snapshot.sessions.length} recorded</HoloChip>}
-        />
-        {snapshot.sessions.length === 0 ? (
-          <div className="py-4 text-xs text-[var(--hud-text-muted)]">
-            No sessions recorded yet. Start a Copilot call to view language, LOTO state, and cost per session.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-[var(--hud-border)] text-[var(--hud-text-muted)] font-mono">
-                  <th className="py-2 pr-3">SESSION</th>
-                  <th className="py-2 pr-3">LANGUAGE</th>
-                  <th className="py-2 pr-3">STAGE</th>
-                  <th className="py-2 pr-3">LOTO</th>
-                  <th className="py-2 pr-3 text-right">TURNS</th>
-                  <th className="py-2 pr-3 text-right">P50</th>
-                  <th className="py-2 text-right">COST</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hud-border)]">
-                {snapshot.sessions.slice(0, 12).map((sess) => {
-                  const rawLang = sess.language || "ta-en";
-                  const isAutoPrefixed = rawLang.startsWith("auto:");
-                  const cleanCode = rawLang.replace(/^auto:/, "");
-                  const langMeta = getLanguageMeta(cleanCode);
-                  const langLabel =
-                    rawLang === "auto"
-                      ? "Auto"
-                      : isAutoPrefixed
-                      ? `Auto · ${langMeta.englishName} (${langMeta.code})`
-                      : `${langMeta.englishName} (${langMeta.code})`;
-                  return (
-                    <tr key={sess.sessionId}>
-                      <td className="py-2.5 pr-3 font-mono text-[var(--hud-text-muted)] whitespace-nowrap">
-                        {sess.sessionId.slice(-8)}
-                      </td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
-                        <HoloChip tone="violet">{langLabel}</HoloChip>
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
-                        {sess.stage}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono whitespace-nowrap">
-                        <span
-                          className={
-                            sess.lotoConfirmed ? "text-[#22C55E] font-semibold" : "text-[#F59E0B]"
-                          }
-                        >
-                          {sess.lotoConfirmed ? "CONFIRMED" : "LOCKED"}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                        {sess.turns}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
-                        {sess.p50LatencyMs > 0 ? `${sess.p50LatencyMs} ms` : "—"}
-                      </td>
-                      <td className="py-2.5 text-right font-mono tabular-nums text-[#A78BFA]">
-                        ₹{sess.tokens.costInr.toFixed(2)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </HoloPanel>
-
-      {/* Live Action Log + Work Orders Board */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <HoloPanel as="section" tone="cyan" className="lg:col-span-7 space-y-3">
-          <SectionHeader
-            title="Live Action Log (SSE)"
-            actions={<HoloChip tone="neutral">{snapshot.events.length} events</HoloChip>}
+        <Surface as="section" padding="md" className="lg:col-span-7 space-y-3">
+          <SectionTitle
+            eyebrow="Realtime Telemetry"
+            eyebrowIcon={<ClipboardCheck className="w-3.5 h-3.5 text-[#22D3EE]" />}
+            title="Live Action Log"
+            actions={<Pill mono>{snapshot.events.length} events</Pill>}
           />
 
           {snapshot.events.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[var(--hud-text-muted)]">
-              Start a session in Copilot to stream real tool executions, LOTO refusals, and citations.
+            <div className="py-10 text-center text-xs text-[var(--calm-text-muted)]">
+              Start a Copilot session to stream tool executions, citations, and safety guard events.
             </div>
           ) : (
-            <>
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--hud-border)] text-[var(--hud-text-muted)] font-mono">
-                      <th className="py-2 pr-3">TIME</th>
-                      <th className="py-2 pr-3">SESSION</th>
-                      <th className="py-2 pr-3">TOOL</th>
-                      <th className="py-2 pr-3">RESULT</th>
-                      <th className="py-2 text-right">MS</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--hud-border)]">
-                    {snapshot.events.map((evt) => (
-                      <tr
-                        key={evt.id}
-                        className={flashedIds.has(evt.id) ? "animate-row-flash" : ""}
-                      >
-                        <td className="py-2.5 pr-3 font-mono tabular-nums text-[var(--hud-text-muted)] whitespace-nowrap">
-                          {formatShortTime(evt.timestamp)}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-[var(--hud-text-muted)] whitespace-nowrap">
-                          {evt.session_id.slice(-6)}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
-                          {evt.tool}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-[11px] font-mono mr-2 ${
-                              evt.status === "ok"
-                                ? "bg-[#22C55E]/15 text-[#22C55E]"
-                                : evt.status === "refused"
-                                ? "bg-[#EF4444]/15 text-[#EF4444]"
-                                : "bg-[#F59E0B]/15 text-[#F59E0B]"
-                            }`}
-                          >
-                            {evt.status}
-                          </span>
-                          <span className="text-[var(--hud-text-secondary)]">{evt.summary}</span>
-                        </td>
-                        <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
-                          {evt.latency_ms} ms
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="md:hidden space-y-2.5">
-                {snapshot.events.map((evt) => (
-                  <div
-                    key={evt.id}
-                    className={`rounded-xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)] p-3 text-xs space-y-1 ${
-                      flashedIds.has(evt.id) ? "animate-row-flash" : ""
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-mono">
-                      <span className="font-bold">{evt.tool}</span>
-                      <span>{evt.latency_ms} ms</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-mono text-[var(--hud-text-muted)]">
-                      <span>
-                        {formatShortTime(evt.timestamp)} · {evt.session_id.slice(-6)}
-                      </span>
-                      <span
-                        className={
-                          evt.status === "ok"
-                            ? "text-[#22C55E]"
-                            : evt.status === "refused"
-                            ? "text-[#EF4444]"
-                            : "text-[#F59E0B]"
-                        }
-                      >
-                        {evt.status}
-                      </span>
-                    </div>
-                    <p className="text-[var(--hud-text-secondary)]">{evt.summary}</p>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </HoloPanel>
-
-        {/* Work Orders Board Grouped by Priority */}
-        <HoloPanel as="section" tone="emerald" className="lg:col-span-5 space-y-4">
-          <SectionHeader
-            title={
-              <span className="inline-flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-[#22C55E]" />
-                <span>Work Orders Board</span>
-              </span>
-            }
-            actions={<HoloChip tone="emerald">{snapshot.workOrders.length} total</HoloChip>}
-          />
-
-          <div className="space-y-3">
-            {(
-              [
-                {
-                  key: "emergency_stop",
-                  label: "Emergency Stop",
-                  border: "border-[#EF4444]/60",
-                  badge: "bg-[#EF4444]/15 text-[#EF4444]",
-                },
-                {
-                  key: "high",
-                  label: "High Priority",
-                  border: "border-[#F59E0B]/55",
-                  badge: "bg-[#F59E0B]/15 text-[#F59E0B]",
-                },
-                {
-                  key: "medium",
-                  label: "Medium Priority",
-                  border: "border-[#22D3EE]/50",
-                  badge: "bg-[#22D3EE]/15 text-[#22D3EE]",
-                },
-                {
-                  key: "low",
-                  label: "Low Priority",
-                  border: "border-[var(--hud-border)]",
-                  badge: "bg-white/10 text-[var(--hud-text-muted)]",
-                },
-              ] as const
-            ).map((grp) => {
-              const items = groupedWOs[grp.key];
-              if (!items || items.length === 0) return null;
-              return (
-                <div key={grp.key} className="space-y-2">
-                  <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--hud-text-muted)]">
-                    {grp.label} ({items.length})
-                  </div>
-                  {items.map((wo) => (
-                    <div
-                      key={wo.wo_id}
-                      className={`rounded-xl border ${grp.border} bg-[var(--hud-surface-subtle)] p-3 text-xs space-y-1.5`}
+            <div className="max-h-[340px] overflow-y-auto thin-scrollbar overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--calm-border)] text-[var(--calm-text-muted)] font-mono">
+                    <th className="py-2 pr-3">TIME</th>
+                    <th className="py-2 pr-3">TOOL</th>
+                    <th className="py-2 pr-3">SUMMARY</th>
+                    <th className="py-2 text-right">MS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--calm-border)]">
+                  {snapshot.events.map((evt) => (
+                    <tr
+                      key={evt.id}
+                      className={flashedIds.has(evt.id) ? "animate-row-flash" : ""}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-sm">
-                          {wo.wo_id} · {wo.machine_id}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${grp.badge}`}>
-                          {wo.priority}
-                        </span>
-                      </div>
-                      <p className="text-[var(--hud-text-secondary)] leading-relaxed">
-                        {wo.fault_summary}
-                      </p>
-                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[var(--hud-text-muted)]">
-                        <span>
-                          Parts: {wo.parts_needed.length > 0 ? wo.parts_needed.join(", ") : "None"}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {wo.cmms_url && (
-                            <a
-                              href={wo.cmms_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[56px] px-3 py-1.5 rounded-xl border border-[#22C55E]/50 bg-[#22C55E]/12 text-[#22C55E] font-semibold inline-flex items-center gap-1.5 hover:bg-[#22C55E]/22 transition-colors"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                              <span>MaintainX</span>
-                            </a>
-                          )}
-                          <span
-                            className={
-                              wo.loto_confirmed ? "text-[#22C55E] font-semibold" : "text-[#F59E0B]"
-                            }
-                          >
-                            {wo.loto_confirmed ? "LOTO ✓" : "Notification"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
+                      <td className="py-2.5 pr-3 font-mono tabular-nums text-[var(--calm-text-muted)] whitespace-nowrap">
+                        {formatShortTime(evt.timestamp)}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
+                        {evt.tool}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <Pill
+                          tone={
+                            evt.status === "ok"
+                              ? "safe"
+                              : evt.status === "refused" || evt.status === "error"
+                              ? "danger"
+                              : "caution"
+                          }
+                          mono
+                          className="mr-2"
+                        >
+                          {evt.status}
+                        </Pill>
+                        <span className="text-[var(--calm-text-secondary)]">{evt.summary}</span>
+                      </td>
+                      <td className="py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                        {evt.latency_ms} ms
+                      </td>
+                    </tr>
                   ))}
-                </div>
-              );
-            })}
-          </div>
-        </HoloPanel>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Surface>
       </div>
 
-      {/* Bottom Row: Escalations, Debriefs & Spare Parts */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <HoloPanel as="section" tone="red" className="space-y-3">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#EF4444]" />
-              <h2 className="text-sm font-display font-bold">Escalations</h2>
+      {/* Bento Row 5: Sessions + Debriefs & Spare Parts */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <Surface as="section" padding="md" className="lg:col-span-6 space-y-3">
+          <SectionTitle
+            title="Sessions & Languages"
+            actions={<Pill mono>{snapshot.sessions.length} recorded</Pill>}
+          />
+          {snapshot.sessions.length === 0 ? (
+            <div className="py-4 text-xs text-[var(--calm-text-muted)]">
+              No sessions recorded yet.
             </div>
-            {snapshot.escalations.length === 0 ? (
-              <p className="text-xs text-[var(--hud-text-muted)]">
-                No manual-miss escalations logged.
-              </p>
-            ) : (
-              <div className="space-y-2.5">
-                {snapshot.escalations.map((e) => (
-                  <div
-                    key={e.id}
-                    className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 p-3 text-xs space-y-1"
-                  >
-                    <div className="font-mono font-bold text-[#EF4444]">{e.machine_id}</div>
-                    <div>{e.reason}</div>
-                    {e.query && (
-                      <div className="font-mono text-[11px] opacity-80">&quot;{e.query}&quot;</div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </HoloPanel>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--calm-border)] text-[var(--calm-text-muted)] font-mono">
+                    <th className="py-2 pr-3">SESSION</th>
+                    <th className="py-2 pr-3">LANGUAGE</th>
+                    <th className="py-2 pr-3">STAGE</th>
+                    <th className="py-2 pr-3 text-right">P50</th>
+                    <th className="py-2 text-right">COST</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--calm-border)]">
+                  {snapshot.sessions.slice(0, 10).map((sess) => {
+                    const rawLang = sess.language || "ta-en";
+                    const cleanCode = rawLang.replace(/^auto:/, "");
+                    const langMeta = getLanguageMeta(cleanCode);
+                    const label =
+                      rawLang === "auto"
+                        ? "Auto"
+                        : rawLang.startsWith("auto:")
+                        ? `Auto · ${langMeta.englishName}`
+                        : langMeta.englishName;
+                    return (
+                      <tr key={sess.sessionId}>
+                        <td className="py-2.5 pr-3 font-mono text-[var(--calm-text-muted)]">
+                          {sess.sessionId.slice(-8)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <Pill tone="violet">{label}</Pill>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono font-semibold">{sess.stage}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                          {sess.p50LatencyMs > 0 ? `${sess.p50LatencyMs} ms` : "—"}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums text-[#A78BFA]">
+                          ₹{sess.tokens.costInr.toFixed(2)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-          <HoloPanel as="section" tone="violet" className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Lightbulb className="w-4 h-4 text-[#A78BFA]" />
-              <h2 className="text-sm font-display font-bold">Learned Debriefs</h2>
+          {/* Learned Debriefs */}
+          <div className="pt-3 border-t border-[var(--calm-border)] space-y-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-[var(--calm-text-muted)]">
+              <Lightbulb className="w-3.5 h-3.5 text-[#A78BFA]" />
+              <span>Learned Debriefs ({snapshot.debriefs.length})</span>
             </div>
             {snapshot.debriefs.length === 0 ? (
-              <p className="text-xs text-[var(--hud-text-muted)]">
-                No technician debriefs saved yet.
-              </p>
+              <p className="text-xs text-[var(--calm-text-muted)]">No technician debriefs saved yet.</p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-2 max-h-[160px] overflow-y-auto thin-scrollbar pr-1">
                 {snapshot.debriefs.map((d) => (
                   <div
                     key={d.debrief_id}
-                    className="rounded-xl border border-[#A78BFA]/45 bg-[#A78BFA]/10 p-3 text-xs space-y-1"
+                    className="rounded-2xl border border-[#8B5CF6]/30 bg-[#8B5CF6]/8 p-2.5 text-xs space-y-0.5"
                   >
-                    <div className="flex items-center justify-between gap-2 font-mono">
-                      <span className="font-bold text-[#A78BFA]">
-                        {d.debrief_id} · Alarm {d.alarm_code}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-[#A78BFA]/20 text-[10px]">
-                        Learned tip
-                      </span>
+                    <div className="font-mono font-semibold text-[#A78BFA]">
+                      {d.debrief_id} · Alarm {d.alarm_code}
                     </div>
-                    <div className="font-medium">{d.root_cause}</div>
-                    <div className="text-[var(--hud-text-secondary)]">Tip: {d.tip}</div>
+                    <div className="font-medium text-[var(--calm-text)]">{d.root_cause}</div>
+                    <div className="text-[var(--calm-text-secondary)]">Tip: {d.tip}</div>
                   </div>
                 ))}
               </div>
             )}
-          </HoloPanel>
-        </div>
+          </div>
+        </Surface>
 
-        <HoloPanel as="section" tone="cyan" className="lg:col-span-6 space-y-3">
-          <SectionHeader
-            title={`Spare Parts Inventory (${isMaintainX ? "MaintainX" : "Mock CMMS"})`}
-            actions={<HoloChip tone="neutral">{snapshot.parts.length} SKUs</HoloChip>}
+        <Surface as="section" padding="md" className="lg:col-span-6 space-y-3">
+          <SectionTitle
+            title={`Spare Parts (${isMaintainX ? "MaintainX" : "Local"})`}
+            actions={<Pill mono>{snapshot.parts.length} SKUs</Pill>}
           />
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[var(--hud-border)] text-[var(--hud-text-muted)] font-mono">
+                <tr className="border-b border-[var(--calm-border)] text-[var(--calm-text-muted)] font-mono">
                   <th className="py-2 pr-3">PART NO</th>
                   <th className="py-2 pr-3">DESCRIPTION</th>
                   <th className="py-2 pr-3">BIN</th>
                   <th className="py-2 text-right">STOCK</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--hud-border)]">
+              <tbody className="divide-y divide-[var(--calm-border)]">
                 {snapshot.parts.map((part) => (
                   <tr key={part.part_no}>
-                    <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                    <td className="py-2.5 pr-3 font-mono font-semibold whitespace-nowrap">
                       {part.part_no}
                     </td>
-                    <td className="py-2 pr-3">
-                      <div>{part.name}</div>
+                    <td className="py-2.5 pr-3">
+                      <div className="text-[var(--calm-text)]">{part.name}</div>
                       {part.alternative && (
                         <div className="text-[11px] font-mono text-[#F59E0B] mt-0.5">
                           Alt: {part.alternative}
                         </div>
                       )}
                     </td>
-                    <td className="py-2 pr-3 font-mono text-[var(--hud-text-muted)]">
+                    <td className="py-2.5 pr-3 font-mono text-[var(--calm-text-muted)]">
                       {part.bin}
                     </td>
                     <td
-                      className={`py-2 text-right font-mono tabular-nums font-bold ${
+                      className={`py-2.5 text-right font-mono tabular-nums font-bold ${
                         part.stock === 0 ? "text-[#EF4444]" : "text-[#22C55E]"
                       }`}
                     >
@@ -1914,8 +1429,89 @@ export const SupervisorDashboard: React.FC<Props> = ({
               </tbody>
             </table>
           </div>
-        </HoloPanel>
+        </Surface>
       </div>
-    </TabStage>
+
+      {/* Bento Row 6: Read-Only Media Inbox (Recorded Clips & Photos) */}
+      <Surface as="section" padding="md" className="space-y-3">
+        <SectionTitle
+          eyebrow="Field Clips & Photos"
+          eyebrowIcon={<Film className="w-3.5 h-3.5 text-[#22D3EE]" />}
+          title="Media inbox"
+          subtitle="Read-only shop-floor videos and photos analysed with Gemini"
+          actions={<Pill mono>{mediaInbox.length} items</Pill>}
+        />
+        {mediaInbox.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] p-6 text-center text-xs text-[var(--calm-text-muted)]">
+            No field videos or photos uploaded yet. Clips sent from Copilot appear here automatically.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {mediaInbox.map((item) => (
+              <div
+                key={item.mediaId}
+                className="rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)] overflow-hidden flex flex-col"
+              >
+                {item.storageUrl && (
+                  <div className="aspect-video bg-black flex items-center justify-center">
+                    {item.kind === "video" ? (
+                      <video
+                        src={item.storageUrl}
+                        controls
+                        preload="metadata"
+                        playsInline
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={item.storageUrl}
+                        alt={`${item.machine} media`}
+                        className="w-full h-full object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+                <div className="p-3.5 space-y-2 flex-1 flex flex-col">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Pill tone="accent" mono>
+                        {item.machine}
+                      </Pill>
+                      <Pill tone="neutral" mono>
+                        {item.kind}
+                      </Pill>
+                    </div>
+                    <span className="text-[11px] font-mono text-[var(--calm-text-muted)] tabular-nums">
+                      {formatShortTime(item.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--calm-text)] leading-relaxed">
+                    {item.summary}
+                  </p>
+                  {item.findings.length > 0 && (
+                    <ul className="space-y-1 pt-1">
+                      {item.findings.slice(0, 4).map((f, idx) => (
+                        <li
+                          key={idx}
+                          className="text-[11px] text-[var(--calm-text-secondary)] flex items-start gap-1.5"
+                        >
+                          <span className="text-[#22D3EE] mt-0.5">•</span>
+                          <span>{f}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="mt-auto pt-2 flex items-center justify-between text-[10px] font-mono text-[var(--calm-text-muted)]">
+                    <span>{(item.sizeBytes / (1024 * 1024)).toFixed(2)} MB</span>
+                    {typeof item.durationSec === "number" && <span>{item.durationSec}s</span>}
+                    <span>{item.storageBackend === "gcs" ? "GCS" : "Local"}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Surface>
+    </div>
   );
 };

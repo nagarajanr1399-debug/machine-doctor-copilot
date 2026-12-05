@@ -5,6 +5,7 @@ import path from "path";
 import { cmms } from "./cmms/index.ts";
 import { CONFIG } from "./config.ts";
 import { extractManualPagesWithGemini, validateDocumentInput } from "./documents.ts";
+import { getDurableStorageSummary, DurableStorageSummary } from "./durableStorage.ts";
 import { metricsBus } from "./metrics.ts";
 import { ragEngine } from "./rag.ts";
 import { store } from "./store.ts";
@@ -29,6 +30,7 @@ export interface StorageInfoPayload {
   systemOfRecord: string;
   outboxSize: number;
   adminProtected: boolean;
+  durableStorage: DurableStorageSummary;
   note: string;
 }
 
@@ -107,6 +109,7 @@ export function buildStorageInfo(): StorageInfoPayload {
   const stats = ragEngine.getKnowledgeStats();
   const manuals = ragEngine.listKnowledgeDocs().map((d) => d.doc_id);
   const cmmsStats = cmms.getStats();
+  const durableStorage = getDurableStorageSummary();
   const systemOfRecord =
     cmms.provider === "maintainx" ? "MaintainX (durable)" : "Local mock (ephemeral)";
 
@@ -117,15 +120,18 @@ export function buildStorageInfo(): StorageInfoPayload {
       embeddingModel: CONFIG.embedModel,
       embeddingCache: ".cache/embeddings.json",
       uploadedChunks: stats.uploadedChunks ?? 0,
-      uploadedPersistent: false,
+      uploadedPersistent: durableStorage.persistent,
     },
     runtimeDir: "data/runtime",
     runtimeFiles,
-    persistent: false,
+    persistent: durableStorage.persistent,
     systemOfRecord,
     outboxSize: cmmsStats.outboxSize,
     adminProtected: Boolean(getConfiguredAdminCode()),
-    note: "Container disk is ephemeral: runtime files reset on restart/redeploy; MaintainX holds durable work orders; manuals ship with the code.",
+    durableStorage,
+    note: durableStorage.persistent
+      ? `Durable GCS bucket (${durableStorage.bucket}) enabled for media replication; MaintainX holds durable work orders; manuals ship with the code.`
+      : "Container disk is ephemeral: runtime files reset on restart/redeploy; set GCS_BUCKET for durable media storage; MaintainX holds durable work orders; manuals ship with the code.",
   };
 }
 

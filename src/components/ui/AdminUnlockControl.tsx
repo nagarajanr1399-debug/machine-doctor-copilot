@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { KeyRound, Loader2, Lock, Unlock, X } from "lucide-react";
-import { HoloButton } from "./HoloButton";
+import { PrimaryButton } from "../calm/Buttons";
 
 const ADMIN_STORAGE_KEY = "md_admin_code";
 const ADMIN_EVENT_NAME = "md-admin-code-changed";
@@ -99,7 +99,7 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
   return (
     <>
       {isAdminUnlocked ? (
-        <HoloButton
+        <PrimaryButton
           variant="secondary"
           active
           onClick={() => {
@@ -108,11 +108,11 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
           }}
           title="Admin unlocked for this browser tab — click to lock"
         >
-          <Unlock className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
+          <Unlock className="w-4 h-4 text-[#22C55E] shrink-0" />
           <span>Admin unlocked</span>
-        </HoloButton>
+        </PrimaryButton>
       ) : (
-        <HoloButton
+        <PrimaryButton
           variant="secondary"
           onClick={() => {
             setErrorText(null);
@@ -120,9 +120,9 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
           }}
           title="Unlock admin actions (resets and manual uploads)"
         >
-          <Lock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+          <Lock className="w-4 h-4 text-[#F59E0B] shrink-0" />
           <span>Admin unlock</span>
-        </HoloButton>
+        </PrimaryButton>
       )}
 
       {modalOpen && (
@@ -130,13 +130,13 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
           role="dialog"
           aria-modal="true"
           aria-label="Admin unlock"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => !verifying && setModalOpen(false)}
         >
           <form
             onSubmit={(e) => void handleSubmit(e)}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md hud-panel border-[var(--hud-border-strong)] bg-[var(--hud-bg-elevated)] p-5 space-y-4 shadow-2xl"
+            className="w-full max-w-md rounded-[20px] border border-[var(--calm-border-strong)] bg-[var(--calm-bg-elevated)] p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="space-y-1">
@@ -144,8 +144,10 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Admin Access</span>
                 </div>
-                <h2 className="text-base font-display font-bold">Unlock Admin Actions</h2>
-                <p className="text-xs text-[var(--hud-text-secondary)] leading-relaxed">
+                <h2 className="text-base font-semibold text-[var(--calm-text)]">
+                  Unlock Admin Actions
+                </h2>
+                <p className="text-xs text-[var(--calm-text-secondary)] leading-relaxed">
                   Enables work order resets, metric clears, and manual uploads for this tab only
                   (stored in sessionStorage).
                 </p>
@@ -154,7 +156,7 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
                 type="button"
                 onClick={() => setModalOpen(false)}
                 aria-label="Close admin unlock dialog"
-                className="min-h-[44px] min-w-[44px] rounded-xl border border-[var(--hud-border)] flex items-center justify-center text-[var(--hud-text-muted)] hover:text-[var(--hud-text)]"
+                className="calm-btn min-h-[56px] min-w-[56px] rounded-2xl border border-[var(--calm-border)] flex items-center justify-center text-[var(--calm-text-muted)] hover:text-[var(--calm-text)]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -163,7 +165,7 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
             <div className="space-y-1.5">
               <label
                 htmlFor="admin-unlock-code"
-                className="text-[11px] font-mono text-[var(--hud-text-muted)]"
+                className="text-xs font-mono text-[var(--calm-text-muted)]"
               >
                 ADMIN_CODE
               </label>
@@ -174,7 +176,7 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder="Enter admin code…"
-                className="w-full min-h-[56px] px-3.5 py-2 rounded-xl border border-[var(--hud-border-strong)] bg-[var(--hud-input-bg)] text-sm font-mono focus:border-[#22D3EE] focus:outline-none"
+                className="w-full min-h-[56px] px-4 py-2 rounded-2xl border border-[var(--calm-border-strong)] bg-[var(--calm-input-bg)] text-sm font-mono text-[var(--calm-text)] focus:border-[#22D3EE] focus:outline-none"
               />
               {errorText && (
                 <div className="text-xs font-mono text-[#EF4444]" role="alert">
@@ -184,22 +186,22 @@ export const AdminUnlockControl: React.FC<AdminUnlockControlProps> = ({ onStatus
             </div>
 
             <div className="flex items-center justify-end gap-2">
-              <HoloButton
+              <PrimaryButton
                 type="button"
                 variant="ghost"
                 disabled={verifying}
                 onClick={() => setModalOpen(false)}
               >
                 Cancel
-              </HoloButton>
-              <HoloButton type="submit" variant="primary" disabled={verifying}>
+              </PrimaryButton>
+              <PrimaryButton type="submit" variant="gradient" disabled={verifying}>
                 {verifying ? (
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                 ) : (
                   <Unlock className="w-4 h-4 shrink-0" />
                 )}
                 <span>{verifying ? "Verifying…" : "Unlock"}</span>
-              </HoloButton>
+              </PrimaryButton>
             </div>
           </form>
         </div>

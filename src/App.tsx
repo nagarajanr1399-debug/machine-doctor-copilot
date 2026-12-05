@@ -5,22 +5,27 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Activity, BookOpen, Database, Mic, Moon, MoreHorizontal, Sun } from "lucide-react";
-import { HeartbeatLine } from "./components/HeartbeatLine";
+import { Activity, BookOpen, Mic, Moon, MoreHorizontal, Sun } from "lucide-react";
 import { HeaderLanguagePicker } from "./components/LanguagePicker";
 import { ManualsAndTests } from "./components/ManualsAndTests";
 import { OnboardingOverlay } from "./components/OnboardingOverlay";
 import { SupervisorDashboard } from "./components/SupervisorDashboard";
 import { TechnicianCopilot } from "./components/TechnicianCopilot";
-import { ToastContainer } from "./components/ToastContainer";
-import { FlyInTicketPayload, MaintainXFlyIn } from "./components/avatar/MaintainXFlyIn";
+import { MaintainXFlyIn, FlyInTicketPayload } from "./components/avatar/MaintainXFlyIn";
+import { Toast } from "./components/calm/Toast";
 import {
   getLanguageMeta,
   LanguageCode,
   LanguagePreference,
   normalizeLanguagePreference,
 } from "./i18n/languages";
-import { CmmsStatusResponse, ConnectionStatus, JudgeChecklistState, LotoChecklist, ToastItem } from "./types";
+import {
+  CmmsStatusResponse,
+  ConnectionStatus,
+  JudgeChecklistState,
+  LotoChecklist,
+  ToastItem,
+} from "./types";
 
 type ActiveView = "copilot" | "supervisor" | "manuals";
 
@@ -59,7 +64,6 @@ export default function App() {
     () => !readStorageFlag("md_onboarded_v1")
   );
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>("idle");
-  const [safetyFlatlineAt, setSafetyFlatlineAt] = useState(0);
   const [liveModel, setLiveModel] = useState("gemini-3.8-live");
   const [startTrigger, setStartTrigger] = useState(0);
   const prefersReducedMotion = Boolean(useReducedMotion());
@@ -114,7 +118,7 @@ export default function App() {
     }
   }, []);
 
-  // Load only the active script's Noto Sans font on demand (B5)
+  // Load only the active script's Noto Sans font on demand
   useEffect(() => {
     const activeCode: LanguageCode =
       language === "auto" ? detectedAutoLang || "ta-en" : language;
@@ -136,7 +140,6 @@ export default function App() {
     }
   }, [language, detectedAutoLang]);
 
-  // Scroll to top on first load and tab switches (A5)
   useEffect(() => {
     if ("scrollRestoration" in history) {
       history.scrollRestoration = "manual";
@@ -148,13 +151,13 @@ export default function App() {
     window.scrollTo(0, 0);
   }, [activeView]);
 
-  // Apply Sunlight high-contrast mode class on <html>
+  // Apply Sunlight light theme class on <html>
   useEffect(() => {
     document.documentElement.classList.toggle("sunlight", sunlight);
     writeStorageFlag("md_sunlight_v1", sunlight);
   }, [sunlight]);
 
-  // Pause background & orb CSS animations when tab is hidden
+  // Pause CSS animations when tab is hidden
   useEffect(() => {
     const onVisibility = () => {
       document.documentElement.classList.toggle("tab-hidden", document.hidden);
@@ -163,7 +166,6 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
-  // Close mobile '...' menu or desktop language popover on outside tap or Escape
   useEffect(() => {
     if (!mobileMenuOpen && !langPickerOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -188,7 +190,6 @@ export default function App() {
     };
   }, [mobileMenuOpen, langPickerOpen]);
 
-  // Load configured live model name from /api/health
   useEffect(() => {
     void fetch("/api/health")
       .then((r) => (r.ok ? r.json() : null))
@@ -211,7 +212,6 @@ export default function App() {
     }
   }, []);
 
-  // Poll /api/cmms/status every 15s
   useEffect(() => {
     void fetchCmmsStatus();
     const id = window.setInterval(() => {
@@ -260,88 +260,75 @@ export default function App() {
   const navItems: Array<{ id: ActiveView; label: string; Icon: typeof Mic }> = [
     { id: "copilot", label: "Copilot", Icon: Mic },
     { id: "supervisor", label: "Supervisor", Icon: Activity },
-    { id: "manuals", label: "Manuals & Tests", Icon: BookOpen },
+    { id: "manuals", label: "Knowledge Lab", Icon: BookOpen },
   ];
 
   const isLive = connectionStatus === "listening" || connectionStatus === "speaking";
-  const pillStyle =
-    connectionStatus === "error"
-      ? "border-[#EF4444]/60 bg-[#EF4444]/15 text-[#EF4444]"
-      : connectionStatus === "text_only"
-      ? "border-[#F59E0B]/60 bg-[#F59E0B]/15 text-[#F59E0B]"
-      : isLive || connectionStatus === "connecting"
-      ? "border-[#22D3EE]/60 bg-[#22D3EE]/15 text-[#22D3EE]"
-      : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-muted)]";
-
   const dotColorClass =
     connectionStatus === "error"
-      ? "bg-[#EF4444] shadow-[0_0_8px_rgba(239,68,68,0.85)]"
+      ? "bg-[#EF4444]"
       : connectionStatus === "text_only"
-      ? "bg-[#F59E0B] shadow-[0_0_8px_rgba(245,158,11,0.85)]"
+      ? "bg-[#F59E0B]"
       : isLive || connectionStatus === "connecting"
-      ? "bg-[#22D3EE] shadow-[0_0_8px_rgba(34,211,238,0.85)]"
+      ? "bg-[#22D3EE]"
       : "bg-slate-400";
 
   const connectionLabel =
     connectionStatus === "text_only"
-      ? "TEXT ONLY"
+      ? "Text mode"
       : connectionStatus === "error"
-      ? "ERROR"
+      ? "Connection error"
       : connectionStatus === "connecting"
-      ? "CONNECTING"
+      ? "Connecting"
       : isLive
-      ? `LIVE ${liveModel}`
-      : `IDLE ${liveModel}`;
+      ? `Live · ${liveModel}`
+      : `Ready · ${liveModel}`;
+
+  const isMaintainX = cmmsStatus?.provider === "maintainx";
 
   return (
-    <div className="min-h-screen flex flex-col relative pb-20 md:pb-0 overflow-x-clip">
-      <div className="holo-backdrop" aria-hidden="true" />
+    <div className="min-h-screen flex flex-col relative pb-20 md:pb-0 overflow-x-clip bg-[var(--calm-bg)] text-[var(--calm-text)]">
+      <div className="calm-backdrop" aria-hidden="true" />
 
-      {/* Sticky Glass Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[var(--hud-border)] bg-[var(--hud-surface-strong)] backdrop-blur-xl">
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-          {/* Left: Animated SVG Pulse-Line Logo + Status Dot + Wordmark */}
+      {/* Calm Sticky Glass Header */}
+      <header className="sticky top-0 z-30 border-b border-[var(--calm-border)] bg-[var(--calm-surface-strong)] backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          {/* Left: Logo + Wordmark */}
           <a
             href="#copilot"
             onClick={(e) => {
               e.preventDefault();
               setActiveView("copilot");
             }}
-            className="flex items-center gap-2 min-w-0 shrink-0"
+            className="flex items-center gap-2.5 min-w-0 shrink-0"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-[#22D3EE]/45 bg-[#07090D] flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.22)] shrink-0">
-              <svg viewBox="0 0 32 32" className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true">
+            <div className="w-9 h-9 rounded-xl border border-[var(--calm-border-strong)] bg-gradient-to-br from-[#22D3EE]/20 to-[#8B5CF6]/20 flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 32 32" className="w-5 h-5" aria-hidden="true">
+                <defs>
+                  <linearGradient id="md-logo-grad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#22D3EE" />
+                    <stop offset="100%" stopColor="#8B5CF6" />
+                  </linearGradient>
+                </defs>
                 <path
-                  d="M2 16h6l3-8 4 16 4-11 3 3h8"
+                  d="M3 16h5.5l3-7.5 4 15 4-10.5 2.5 3H29"
                   fill="none"
-                  stroke="#22D3EE"
-                  strokeWidth="2.4"
+                  stroke="url(#md-logo-grad)"
+                  strokeWidth="2.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                >
-                  <animate
-                    attributeName="stroke-opacity"
-                    values="0.65;1;0.65"
-                    dur="2.4s"
-                    repeatCount="indefinite"
-                  />
-                </path>
+                />
               </svg>
             </div>
-            <span
-              className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColorClass}`}
-              title={connectionLabel}
-              aria-label={`Status: ${connectionLabel}`}
-            />
-            <span className="text-sm sm:text-lg font-bold tracking-tight font-display whitespace-nowrap">
+            <span className="text-[15px] sm:text-base font-semibold tracking-tight whitespace-nowrap text-[var(--calm-text)]">
               Machine Doctor
             </span>
           </a>
 
-          {/* Centre (Desktop/Tablet): Segmented Tabs with Sliding Glowing Indicator */}
+          {/* Center (Desktop): Segmented Tabs */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-1 p-1 rounded-2xl border border-[var(--hud-border)] bg-[var(--hud-surface-subtle)]"
+            className="hidden md:flex items-center gap-1 p-1 rounded-2xl border border-[var(--calm-border)] bg-[var(--calm-surface-subtle)]"
           >
             {navItems.map((tab) => {
               const active = activeView === tab.id;
@@ -350,15 +337,21 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveView(tab.id)}
-                  className={`relative px-4 py-2 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap ${
-                    active ? "text-[#07090D]" : "text-[var(--hud-text-secondary)] hover:text-[var(--hud-text)]"
+                  className={`relative px-4 py-2 text-xs font-medium rounded-xl transition-colors whitespace-nowrap min-h-[40px] ${
+                    active
+                      ? "text-[var(--calm-text)]"
+                      : "text-[var(--calm-text-muted)] hover:text-[var(--calm-text)]"
                   }`}
                 >
                   {active && (
                     <motion.span
-                      layoutId="nav-pill"
-                      transition={{ type: "spring", stiffness: 300, damping: 28 }}
-                      className="absolute inset-0 rounded-xl bg-[#22D3EE] shadow-[0_0_20px_rgba(34,211,238,0.4)]"
+                      layoutId="calm-nav-pill"
+                      transition={
+                        prefersReducedMotion
+                          ? { duration: 0 }
+                          : { type: "spring", stiffness: 360, damping: 32 }
+                      }
+                      className="absolute inset-0 rounded-xl bg-[var(--calm-chip-bg)] border border-[var(--calm-border-strong)] shadow-sm"
                     />
                   )}
                   <span className="relative z-10">{tab.label}</span>
@@ -367,7 +360,7 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right: Live Connection Pill + MaintainX/CMMS Pill + Language Switch + Sunlight Toggle (or Mobile '...' menu) */}
+          {/* Right: Connection dot, MaintainX pill, Language picker, Sunlight toggle */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
@@ -375,10 +368,18 @@ export default function App() {
                 if (activeView !== "copilot") setActiveView("copilot");
                 else setStartTrigger((n) => n + 1);
               }}
-              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11px] font-mono font-semibold whitespace-nowrap ${pillStyle}`}
+              title={connectionLabel}
+              aria-label={`Session status: ${connectionLabel}`}
+              className="calm-btn min-h-[40px] min-w-[40px] px-2.5 rounded-full border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] inline-flex items-center justify-center gap-2 text-xs text-[var(--calm-text-secondary)] hover:border-[var(--calm-border-strong)]"
             >
-              <span>●</span>
-              <span>{connectionLabel}</span>
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColorClass} ${
+                  isLive || connectionStatus === "connecting" ? "animate-pulse" : ""
+                }`}
+              />
+              <span className="hidden xl:inline font-mono text-[11px] truncate max-w-[140px]">
+                {connectionLabel}
+              </span>
             </button>
 
             <motion.div
@@ -387,31 +388,30 @@ export default function App() {
               initial={false}
               animate={
                 cmmsBounceTick > 0 && !prefersReducedMotion
-                  ? { scale: [1, 1.24, 0.94, 1.05, 1] }
+                  ? { scale: [1, 1.18, 0.96, 1] }
                   : { scale: 1 }
               }
-              transition={{ duration: 0.45 }}
-              aria-label={cmmsStatus?.provider === "maintainx" ? "MaintainX" : "CMMS"}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-[11px] font-mono font-semibold whitespace-nowrap ${
-                cmmsStatus?.provider === "maintainx"
-                  ? "border-[#22C55E]/55 bg-[#22C55E]/15 text-[#22C55E]"
-                  : "border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-[var(--hud-text-muted)]"
+              transition={{ duration: 0.4 }}
+              title={
+                isMaintainX
+                  ? "System of record: MaintainX (durable)"
+                  : "System of record: Local mock (ephemeral)"
+              }
+              aria-label={isMaintainX ? "MaintainX" : "Local"}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs font-medium whitespace-nowrap ${
+                isMaintainX
+                  ? "border-[#22C55E]/40 bg-[#22C55E]/12 text-[#22C55E]"
+                  : "border-[var(--calm-border)] bg-[var(--calm-chip-bg)] text-[var(--calm-text-muted)]"
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full shrink-0 ${
-                  cmmsStatus?.provider === "maintainx"
-                    ? "bg-[#22C55E] animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.85)]"
-                    : "bg-slate-400"
+                  isMaintainX ? "bg-[#22C55E]" : "bg-slate-400"
                 }`}
               />
-              {cmmsStatus?.provider === "maintainx" ? (
-                <span>MaintainX</span>
-              ) : (
-                <Database className="w-3.5 h-3.5 shrink-0" />
-              )}
+              <span>{isMaintainX ? "MaintainX" : "Local"}</span>
               {(cmmsStatus?.outboxSize ?? 0) > 0 && (
-                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#F59E0B] text-[#07090D] text-[10px] font-bold tabular-nums">
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-[#F59E0B] text-[#0B0D10] text-[10px] font-bold tabular-nums">
                   {cmmsStatus!.outboxSize}
                 </span>
               )}
@@ -429,20 +429,20 @@ export default function App() {
               />
             </div>
 
-            {/* Desktop Sunlight Mode Toggle */}
+            {/* Desktop Sunlight Toggle */}
             <button
               type="button"
               onClick={() => setSunlight((v) => !v)}
               aria-pressed={sunlight}
-              aria-label={sunlight ? "Switch to Holo dark theme" : "Switch to Sunlight high-contrast theme"}
-              title={sunlight ? "Holo-Industrial Dark Mode" : "Sunlight High-Contrast Mode"}
-              className="hud-btn hidden md:inline-flex min-h-[40px] min-w-[40px] px-2.5 rounded-xl border border-[var(--hud-border)] bg-[var(--hud-chip-bg)] items-center justify-center gap-1.5 text-xs font-medium"
+              aria-label={sunlight ? "Switch to dark theme" : "Switch to Sunlight light theme"}
+              title={sunlight ? "Dark mode" : "Sunlight light mode"}
+              className="calm-btn hidden md:inline-flex min-h-[40px] min-w-[40px] px-2.5 rounded-xl border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] items-center justify-center gap-1.5 text-xs font-medium text-[var(--calm-text-secondary)] hover:text-[var(--calm-text)]"
             >
               {sunlight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[#F59E0B]" />}
-              <span className="hidden lg:inline">{sunlight ? "Holo" : "Sunlight"}</span>
+              <span className="hidden lg:inline">{sunlight ? "Dark" : "Sunlight"}</span>
             </button>
 
-            {/* Mobile '...' Overflow Menu (375px friendly: Connection Status + Sunlight Toggle) */}
+            {/* Mobile Overflow Menu (360px friendly) */}
             <div ref={mobileMenuRef} className="relative md:hidden">
               <button
                 type="button"
@@ -450,7 +450,7 @@ export default function App() {
                 aria-expanded={mobileMenuOpen}
                 aria-haspopup="menu"
                 aria-label="More options"
-                className="hud-btn min-h-[36px] min-w-[36px] rounded-xl border border-[var(--hud-border)] bg-[var(--hud-chip-bg)] inline-flex items-center justify-center"
+                className="calm-btn min-h-[40px] min-w-[40px] rounded-xl border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] inline-flex items-center justify-center text-[var(--calm-text-secondary)]"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
@@ -458,7 +458,7 @@ export default function App() {
               {mobileMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-60 rounded-2xl border border-[var(--hud-border-strong)] bg-[var(--hud-bg-elevated)] shadow-2xl p-2 space-y-1.5 z-50"
+                  className="absolute right-0 mt-2 w-60 rounded-2xl border border-[var(--calm-border-strong)] bg-[var(--calm-bg-elevated)] shadow-2xl p-2 space-y-1.5 z-50"
                 >
                   <button
                     type="button"
@@ -468,13 +468,13 @@ export default function App() {
                       if (activeView !== "copilot") setActiveView("copilot");
                       else setStartTrigger((n) => n + 1);
                     }}
-                    className={`w-full min-h-[42px] px-3 py-2 rounded-xl border text-left text-xs font-mono font-semibold flex items-center justify-between gap-2 ${pillStyle}`}
+                    className="w-full min-h-[48px] px-3 py-2 rounded-xl border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] text-left text-xs font-medium flex items-center justify-between gap-2 text-[var(--calm-text)]"
                   >
                     <span className="inline-flex items-center gap-2 truncate">
-                      <span>●</span>
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${dotColorClass}`} />
                       <span className="truncate">{connectionLabel}</span>
                     </span>
-                    <span className="text-[10px] opacity-80 shrink-0">
+                    <span className="text-[11px] text-[var(--calm-text-muted)] shrink-0">
                       {isLive || connectionStatus === "connecting" ? "Stop" : "Start"}
                     </span>
                   </button>
@@ -487,15 +487,15 @@ export default function App() {
                       setMobileMenuOpen(false);
                     }}
                     aria-pressed={sunlight}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[var(--hud-border)] bg-[var(--hud-chip-bg)] text-left text-xs font-medium flex items-center justify-between gap-2"
+                    className="w-full min-h-[48px] px-3 py-2 rounded-xl border border-[var(--calm-border)] bg-[var(--calm-chip-bg)] text-left text-xs font-medium flex items-center justify-between gap-2 text-[var(--calm-text)]"
                   >
                     <span className="inline-flex items-center gap-2">
                       {sunlight ? (
-                        <Moon className="w-4 h-4 text-[#A78BFA]" />
+                        <Moon className="w-4 h-4 text-[#8B5CF6]" />
                       ) : (
                         <Sun className="w-4 h-4 text-[#F59E0B]" />
                       )}
-                      <span>{sunlight ? "Holo-Industrial Dark" : "Sunlight High-Contrast"}</span>
+                      <span>{sunlight ? "Dark theme" : "Sunlight theme"}</span>
                     </span>
                   </button>
                 </div>
@@ -505,9 +505,7 @@ export default function App() {
         </div>
       </header>
 
-      <HeartbeatLine status={connectionStatus} safetyFlatlineAt={safetyFlatlineAt} />
-
-      {/* Main Views (keep Copilot mounted so active call persists when checking Supervisor Judge View) */}
+      {/* Main Views (Copilot stays mounted so an active call persists across tabs) */}
       <main className="flex-1 relative z-10">
         <div className={activeView === "copilot" ? "block" : "hidden"}>
           <TechnicianCopilot
@@ -517,7 +515,7 @@ export default function App() {
             onDetectedAutoLangChange={setDetectedAutoLang}
             sunlight={sunlight}
             onConnectionStatusChange={setConnectionStatus}
-            onSafetyIntervention={() => setSafetyFlatlineAt(Date.now())}
+            onSafetyIntervention={() => undefined}
             onJudgeEvent={setJudgeState}
             onWorkOrderCreated={handleWorkOrderCreated}
             onLiveLotoChange={handleLiveLotoChange}
@@ -537,7 +535,7 @@ export default function App() {
       {/* Mobile Bottom Navigation Bar (< 768px) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--hud-border)] bg-[var(--hud-surface-strong)] backdrop-blur-xl grid grid-cols-3"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--calm-border)] bg-[var(--calm-surface-strong)] backdrop-blur-xl grid grid-cols-3"
       >
         {navItems.map((tab) => {
           const active = activeView === tab.id;
@@ -547,8 +545,8 @@ export default function App() {
               key={tab.id}
               type="button"
               onClick={() => setActiveView(tab.id)}
-              className={`min-h-[58px] py-2 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
-                active ? "text-[#22D3EE]" : "text-[var(--hud-text-muted)]"
+              className={`min-h-[60px] py-2 flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors ${
+                active ? "text-[#22D3EE]" : "text-[var(--calm-text-muted)]"
               }`}
             >
               <Icon className="w-5 h-5" strokeWidth={1.75} />
@@ -559,8 +557,8 @@ export default function App() {
       </nav>
 
       {/* Slim Synthetic Data Disclosure Footer */}
-      <footer className="relative z-10 border-t border-[var(--hud-border)] bg-[var(--hud-surface-strong)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--hud-text-muted)]">
+      <footer className="relative z-10 border-t border-[var(--calm-border)] bg-[var(--calm-surface-strong)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--calm-text-muted)]">
           <span>
             Synthetic demo data · Acme VMC-850 &amp; Apex IM-150 are fictional · Powered by Gemini
             Live native audio
@@ -568,7 +566,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowOnboarding(true)}
-            className="font-mono text-[#22D3EE] hover:underline"
+            className="font-medium text-[#22D3EE] hover:underline"
           >
             Quick tour
           </button>
@@ -587,7 +585,7 @@ export default function App() {
         targetRef={cmmsPillRef}
         onComplete={handleFlyComplete}
       />
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <Toast toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
