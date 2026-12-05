@@ -1,0 +1,62 @@
+[
+  {
+    "part_no": "SP-FAN-24V",
+    "name": "Spindle Cooling Fan Motor 24V DC",
+    "aliases": ["fan motor", "cooling fan", "spindle fan", "24v fan"],
+    "stock": 2,
+    "bin": "B-14",
+    "machines": ["VMC-2", "VMC-3"],
+    "alternative": null,
+    "unit_cost_inr": 1850
+  },
+  {
+    "part_no": "SP-BRG-7014",
+    "name": "Angular Contact Spindle Bearing 7014C (P4)",
+    "aliases": ["bearing", "spindle bearing", "7014", "p4 bearing"],
+    "stock": 0,
+    "bin": "A-03",
+    "machines": ["VMC-2", "VMC-3"],
+    "alternative": "SP-BRG-7014-P5 (P5 grade, Bin A-04, stock 2) — requires supervisor approval before fitment above 10,000 RPM",
+    "unit_cost_inr": 6400
+  },
+  {
+    "part_no": "SP-BRG-7014-P5",
+    "name": "Angular Contact Spindle Bearing 7014C (P5 Alternative)",
+    "aliases": ["p5 bearing", "alternative bearing"],
+    "stock": 2,
+    "bin": "A-04",
+    "machines": ["VMC-2", "VMC-3"],
+    "alternative": null,
+    "unit_cost_inr": 4900
+  },
+  {
+    "part_no": "SP-OLR-18A",
+    "name": "Spindle Drive Thermal Overload Relay (12-18A)",
+    "aliases": ["overload relay", "thermal relay", "relay", "trip relay"],
+    "stock": 3,
+    "bin": "C-07",
+    "machines": ["VMC-2", "VMC-3"],
+    "alternative": null,
+    "unit_cost_inr": 1120
+  },
+  {
+    "part_no": "SP-HYD-PRV",
+    "name": "Hydraulic Proportional Pressure Relief Valve",
+    "aliases": ["relief valve", "hydraulic valve", "proportional valve"],
+    "stock": 1,
+    "bin": "D-02",
+    "machines": ["IM-1"],
+    "alternative": null,
+    "unit_cost_inr": 8900
+  },
+  {
+    "part_no": "SP-HYD-FLT",
+    "name": "Hydraulic Return Filter Element 10 Micron",
+    "aliases": ["hydraulic filter", "oil filter", "return filter"],
+    "stock": 5,
+    "bin": "D-05",
+    "machines": ["IM-1"],
+    "alternative": null,
+    "unit_cost_inr": 740
+  }
+]

@@ -1,0 +1,35 @@
+[
+  {
+    "wo_id": "WO-0040",
+    "machine_id": "IM-1",
+    "fault_summary": "Routine 500-hour hydraulic return filter replacement",
+    "parts_needed": ["SP-HYD-FLT"],
+    "priority": "low",
+    "status": "closed",
+    "created_at": "2026-12-01T09:15:00Z",
+    "technician": "Karthik",
+    "loto_confirmed": true
+  },
+  {
+    "wo_id": "WO-0041",
+    "machine_id": "VMC-2",
+    "fault_summary": "Coolant nozzle misalignment and splash guard seal wear",
+    "parts_needed": [],
+    "priority": "medium",
+    "status": "closed",
+    "created_at": "2026-12-02T14:30:00Z",
+    "technician": "Murugan",
+    "loto_confirmed": true
+  },
+  {
+    "wo_id": "WO-0042",
+    "machine_id": "VMC-3",
+    "fault_summary": "Spindle cabinet air intake screen dust buildup inspection",
+    "parts_needed": [],
+    "priority": "low",
+    "status": "open",
+    "created_at": "2026-12-03T11:20:00Z",
+    "technician": "Senthil",
+    "loto_confirmed": true
+  }
+]

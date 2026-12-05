@@ -1,0 +1,35 @@
+[
+  {
+    "machine_id": "VMC-2",
+    "name": "Acme VMC-850 Vertical Machining Center #2",
+    "model": "Acme VMC-850",
+    "bay": "Bay A-2",
+    "power": "415V 3-Phase 50Hz",
+    "isolator_id": "ISO-VMC2",
+    "manual_doc_id": "ACME-VMC-850",
+    "status": "alarm",
+    "notes": "Synthetic machine record for V1 demo."
+  },
+  {
+    "machine_id": "VMC-3",
+    "name": "Acme VMC-850 Vertical Machining Center #3",
+    "model": "Acme VMC-850",
+    "bay": "Bay A-3",
+    "power": "415V 3-Phase 50Hz",
+    "isolator_id": "ISO-VMC3",
+    "manual_doc_id": "ACME-VMC-850",
+    "status": "alarm",
+    "notes": "Twin VMC unit in Bay A-3. Synthetic machine record."
+  },
+  {
+    "machine_id": "IM-1",
+    "name": "Apex-H150 Hydraulic Injection Molder #1",
+    "model": "Apex-H150",
+    "bay": "Bay B-1",
+    "power": "415V 3-Phase + 160 bar Hydraulic",
+    "isolator_id": "ISO-IM1",
+    "manual_doc_id": "APEX-IM-150",
+    "status": "operational",
+    "notes": "Synthetic machine record for multi-machine testing."
+  }
+]

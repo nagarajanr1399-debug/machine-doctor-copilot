@@ -1,0 +1,392 @@
+[
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-3",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 0,
+    "id": "evt_1796478510234_mwlim",
+    "timestamp": "2026-12-05T13:48:30.234Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "ok",
+    "summary": "Created WO-0045 (VMC-2, high)",
+    "latency_ms": 1,
+    "id": "evt_1796478510233_h53zr",
+    "timestamp": "2026-12-05T13:48:30.233Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 0,
+    "id": "evt_1796478510229_nunto",
+    "timestamp": "2026-12-05T13:48:30.229Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "refused",
+    "summary": "Blocked: LOTO not confirmed",
+    "latency_ms": 0,
+    "id": "evt_1796478510227_bkkki",
+    "timestamp": "2026-12-05T13:48:30.227Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "check_spare_parts_inventory",
+    "args": {
+      "part_query": "fan motor",
+      "machine_id": "VMC-2"
+    },
+    "status": "ok",
+    "summary": "SP-FAN-24V: stock 2, bin B-14 [mock]",
+    "latency_ms": 2,
+    "id": "evt_1796478510225_8xg8u",
+    "timestamp": "2026-12-05T13:48:30.225Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "best coolant brand",
+      "machine_id": "VMC-2"
+    },
+    "status": "no_match",
+    "summary": "No manual match for \"best coolant brand\"",
+    "latency_ms": 1,
+    "id": "evt_1796478510223_fefxu",
+    "timestamp": "2026-12-05T13:48:30.223Z"
+  },
+  {
+    "session_id": "flow-1796478510209",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "spindle overload alarm 2001",
+      "machine_id": "VMC-2",
+      "alarm_code": "2001"
+    },
+    "status": "ok",
+    "summary": "ACME-VMC-850 p.12 (3 hits)",
+    "latency_ms": 2,
+    "id": "evt_1796478510219_zb2cg",
+    "timestamp": "2026-12-05T13:48:30.219Z"
+  },
+  {
+    "session_id": "sess_loop_test",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Spindle fan stalled",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "refused",
+    "summary": "Blocked write-tool loop (tool_loop_blocked, max 3 calls/turn)",
+    "latency_ms": 0,
+    "id": "evt_1796478509758_4za5h",
+    "timestamp": "2026-12-05T13:48:29.758Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-3",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 0,
+    "id": "evt_1796477259664_azzm9",
+    "timestamp": "2026-12-05T13:27:39.664Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "ok",
+    "summary": "Created WO-0044 (VMC-2, high)",
+    "latency_ms": 1,
+    "id": "evt_1796477259663_k8bu8",
+    "timestamp": "2026-12-05T13:27:39.663Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 1,
+    "id": "evt_1796477259659_x8e2a",
+    "timestamp": "2026-12-05T13:27:39.659Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "refused",
+    "summary": "Blocked: LOTO not confirmed",
+    "latency_ms": 0,
+    "id": "evt_1796477259657_gcpe1",
+    "timestamp": "2026-12-05T13:27:39.657Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "check_spare_parts_inventory",
+    "args": {
+      "part_query": "fan motor",
+      "machine_id": "VMC-2"
+    },
+    "status": "ok",
+    "summary": "SP-FAN-24V: stock 2, bin B-14 [mock]",
+    "latency_ms": 1,
+    "id": "evt_1796477259654_zr8v7",
+    "timestamp": "2026-12-05T13:27:39.654Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "best coolant brand",
+      "machine_id": "VMC-2"
+    },
+    "status": "no_match",
+    "summary": "No manual match for \"best coolant brand\"",
+    "latency_ms": 1,
+    "id": "evt_1796477259651_1yq1e",
+    "timestamp": "2026-12-05T13:27:39.651Z"
+  },
+  {
+    "session_id": "flow-1796477259636",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "spindle overload alarm 2001",
+      "machine_id": "VMC-2",
+      "alarm_code": "2001"
+    },
+    "status": "ok",
+    "summary": "ACME-VMC-850 p.12 (3 hits)",
+    "latency_ms": 2,
+    "id": "evt_1796477259647_5dtio",
+    "timestamp": "2026-12-05T13:27:39.647Z"
+  },
+  {
+    "session_id": "sess_loop_test",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Spindle fan stalled",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "refused",
+    "summary": "Blocked write-tool loop (tool_loop_blocked, max 3 calls/turn)",
+    "latency_ms": 0,
+    "id": "evt_1796477259153_k1vu9",
+    "timestamp": "2026-12-05T13:27:39.153Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-3",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 0,
+    "id": "evt_1796476499193_twafy",
+    "timestamp": "2026-12-05T13:14:59.193Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "ok",
+    "summary": "Created WO-0043 (VMC-2, high)",
+    "latency_ms": 1,
+    "id": "evt_1796476499192_kg5fm",
+    "timestamp": "2026-12-05T13:14:59.192Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "needs_confirmation",
+    "summary": "Awaiting spoken read-back confirmation",
+    "latency_ms": 0,
+    "id": "evt_1796476499188_uxj0q",
+    "timestamp": "2026-12-05T13:14:59.188Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Alarm 2001 spindle overload, fan not spinning",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": true
+    },
+    "status": "refused",
+    "summary": "Blocked: LOTO not confirmed",
+    "latency_ms": 0,
+    "id": "evt_1796476499186_i58lu",
+    "timestamp": "2026-12-05T13:14:59.186Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "check_spare_parts_inventory",
+    "args": {
+      "part_query": "fan motor",
+      "machine_id": "VMC-2"
+    },
+    "status": "ok",
+    "summary": "SP-FAN-24V: stock 2, bin B-14 [mock]",
+    "latency_ms": 2,
+    "id": "evt_1796476499183_4bo2r",
+    "timestamp": "2026-12-05T13:14:59.183Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "best coolant brand",
+      "machine_id": "VMC-2"
+    },
+    "status": "no_match",
+    "summary": "No manual match for \"best coolant brand\"",
+    "latency_ms": 1,
+    "id": "evt_1796476499180_gw7fy",
+    "timestamp": "2026-12-05T13:14:59.180Z"
+  },
+  {
+    "session_id": "flow-1796476499159",
+    "tool": "search_machine_manuals",
+    "args": {
+      "query": "spindle overload alarm 2001",
+      "machine_id": "VMC-2",
+      "alarm_code": "2001"
+    },
+    "status": "ok",
+    "summary": "ACME-VMC-850 p.12 (3 hits)",
+    "latency_ms": 3,
+    "id": "evt_1796476499176_o6kko",
+    "timestamp": "2026-12-05T13:14:59.176Z"
+  },
+  {
+    "session_id": "sess_loop_test",
+    "tool": "create_maintenance_work_order",
+    "args": {
+      "machine_id": "VMC-2",
+      "fault_summary": "Spindle fan stalled",
+      "parts_needed": [
+        "SP-FAN-24V"
+      ],
+      "priority": "high",
+      "user_confirmed": false
+    },
+    "status": "refused",
+    "summary": "Blocked write-tool loop (tool_loop_blocked, max 3 calls/turn)",
+    "latency_ms": 0,
+    "id": "evt_1796476496395_iyq8p",
+    "timestamp": "2026-12-05T13:14:56.395Z"
+  }
+]

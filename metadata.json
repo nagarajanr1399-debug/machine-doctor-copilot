@@ -1,0 +1,6 @@
+{
+  "name": "Machine Doctor",
+  "description": "Hands-free Tamil, Tanglish, and English voice and camera maintenance copilot for factory technicians with live safety LOTO gating, manual-grounded citations, and supervisor telemetry.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
